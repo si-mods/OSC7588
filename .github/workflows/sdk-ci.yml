@@ -1,0 +1,45 @@
+name: SDK Conformance CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  line-budget:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enforce < 200 lines per SDK core file
+        run: |
+          for f in sdk/ts/osc7588.ts sdk/rust/src/lib.rs sdk/go/osc7588.go; do
+            lines=$(wc -l < "$f")
+            echo "$f: $lines lines"
+            test "$lines" -lt 200
+          done
+
+  typescript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --experimental-strip-types --test sdk/ts/osc7588.test.ts
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --manifest-path sdk/rust/Cargo.toml --offline
+
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - run: go test -v ./...
+        working-directory: sdk/go
