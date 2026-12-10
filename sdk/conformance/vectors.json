@@ -1,0 +1,132 @@
+{
+  "probeSeq": "\u001b]7588;cap;q\u001b\\\u001b[c",
+  "probeSupported": {
+    "input": "\u001b]7588;cap;r;v=0;max=16;max_frame=4194304;feat=vis,focus,px,touch,theme,img\u001b\\\u001b[?62;22c",
+    "expectedSupported": true,
+    "expectedCapabilities": {
+      "version": 0,
+      "maxViewports": 16,
+      "maxFrameBytes": 4194304,
+      "features": ["vis", "focus", "px", "touch", "theme", "img"]
+    },
+    "expectedEnterSeq": "\u001b]7588;mode;enter;alt=1;gen=1\u001b\\"
+  },
+  "probeUnsupportedLegacy": {
+    "input": "\u001b[?62;22c",
+    "expectedSupported": false,
+    "framePayload": "\u001b[2Jlegacy",
+    "expectedFrameOutput": "\u001b[2Jlegacy"
+  },
+  "probeUnsupportedVersion": {
+    "input": "\u001b]7588;cap;r;v=1;max=16;max_frame=4194304\u001b\\\u001b[?62;22c",
+    "expectedSupported": false
+  },
+  "probeUnknownParamsAndFeatures": {
+    "input": "\u001b]7588;cap;r;v=0;max=8;max_frame=1048576;feat=vis,theme,future_feat;future_key=xyz\u001b\\\u001b[?62;22c",
+    "expectedSupported": true,
+    "expectedCapabilities": {
+      "version": 0,
+      "maxViewports": 8,
+      "maxFrameBytes": 1048576,
+      "features": ["vis", "theme", "future_feat"]
+    }
+  },
+  "viewportLifecycle": {
+    "probeInput": "\u001b]7588;cap;r;v=0;max=16;max_frame=4194304;feat=vis,focus,px,touch,theme,img\u001b\\\u001b[?62;22c",
+    "events": [
+      "\u001b]7588;vp;add;id=k7m2x9;c=140;r=40;px=1120x640;vis=1;focus=1;touch=0;theme=dark;img=1\u001b\\",
+      "\u001b]7588;vp;add;id=p4q8n1;c=45;r=25;px=390x520;vis=1;focus=0;touch=1;theme=light;img=0\u001b\\",
+      "\u001b]7588;vp;sync;alt=1;gen=1\u001b\\",
+      "\u001b]7588;in;src;id=p4q8n1\u001b\\",
+      "\u001b]7588;vp;resize;id=p4q8n1;c=54;r=28;px=432x580\u001b\\",
+      "\u001b]7588;vp;state;id=p4q8n1;vis=0;theme=dark\u001b\\",
+      "\u001b]7588;vp;resize;id=unknown9;c=80;r=24\u001b\\",
+      "\u001b]7588;vp;state;id=unknown9;vis=0\u001b\\",
+      "\u001b]7588;vp;rm;id=unknown9\u001b\\"
+    ],
+    "expectedViewportCount": 2,
+    "expectedActiveId": "p4q8n1",
+    "expectedMobile": {
+      "id": "p4q8n1",
+      "cols": 54,
+      "rows": 28,
+      "px": "432x580",
+      "vis": false,
+      "focus": false,
+      "touch": true,
+      "theme": "dark",
+      "img": false
+    },
+    "afterRemoveEvents": [
+      "\u001b]7588;vp;rm;id=p4q8n1\u001b\\"
+    ],
+    "expectedAfterRemoveCount": 1,
+    "expectedAfterRemoveActiveId": "k7m2x9"
+  },
+  "frameWrapping": {
+    "id": "k7m2x9",
+    "seq": 7,
+    "full": true,
+    "payload": "\u001b[?1000h\u001b[2Jhello world",
+    "expectedWire": "\u001b]7588;f;begin;id=k7m2x9;seq=7;full=1\u001b\\\u001b[?1000h\u001b[2Jhello world\u001b]7588;f;end;id=k7m2x9;seq=7\u001b\\",
+    "invalidFrames": [
+      "\u001b]7588;f;begin;id=k7m2x9;seq=1\u001b\\payload\u001b]7588;f;end;id=p4q8n1;seq=1\u001b\\",
+      "\u001b]7588;f;begin;id=k7m2x9;seq=1\u001b\\payload\u001b]7588;f;end;id=k7m2x9;seq=2\u001b\\",
+      "\u001b]7588;f;end;id=k7m2x9;seq=1\u001b\\",
+      "\u001b]7588;f;begin;id=k7m2x9;seq=1\u001b\\unclosed"
+    ]
+  },
+  "chunkedStream": {
+    "stream": "a\u001b[A\u001b]7588;in;src;id=p4q8n1\u001b\\\u001b[<64;20;12M\u001b]7588;vp;redraw;id=p4q8n1\u001b\\hello",
+    "expectedPassthrough": "a\u001b[A\u001b[<64;20;12Mhello",
+    "expectedMessages": [
+      { "group": "in", "verb": "src", "id": "p4q8n1" },
+      { "group": "vp", "verb": "redraw", "id": "p4q8n1" }
+    ]
+  },
+  "malformedIgnored": [
+    {
+      "name": "bel-terminated-rejected",
+      "input": "\u001b]7588;cap;r;v=0;max=16;max_frame=4096\u0007after",
+      "expectedPassthrough": "after",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "duplicate-key-rejected",
+      "input": "\u001b]7588;vp;add;id=k7m2x9;c=80;c=90;r=24\u001b\\ok",
+      "expectedPassthrough": "ok",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "missing-eq-rejected",
+      "input": "\u001b]7588;vp;add;id=k7m2x9;badparam;c=80;r=24\u001b\\ok",
+      "expectedPassthrough": "ok",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "out-of-range-cols-rejected",
+      "input": "\u001b]7588;vp;add;id=k7m2x9;c=1001;r=24\u001b\\ok",
+      "expectedPassthrough": "ok",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "reserved-id-zero-vp-rejected",
+      "input": "\u001b]7588;vp;add;id=0;c=80;r=24\u001b\\ok",
+      "expectedPassthrough": "ok",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "unexpected-esc-aborts-incomplete-osc-keeps-da1",
+      "input": "\u001b]7588;cap;r;v=0\u001b[?62;22c",
+      "expectedPassthrough": "",
+      "expectedMessageCount": 0,
+      "expectedDa1": true
+    },
+    {
+      "name": "can-abort-keeps-trailing-input",
+      "input": "\u001b]7588;vp;add;id=k7m2x9\u0018keep",
+      "expectedPassthrough": "keep",
+      "expectedMessageCount": 0
+    }
+  ]
+}

@@ -112,6 +112,36 @@ python3 examples/demo.py
 - In an OSC 7588 host: wide viewports (`cols >= 80`) render a 2-column scrollable log + live viewport metadata panel, narrow viewports (`cols < 80`) switch to a compact 1-column layout, each viewport honors `theme=dark|light`, mouse wheel / `Up`/`Down` scrolls only the originating `in;src` viewport, typing updates the shared bottom bar everywhere, and `q` / `Ctrl-C` cleanly emits `mode;leave`.
 - In any non-MVS terminal: the `DA1`-fenced `cap;q` probe falls back in one round trip and exits cleanly with zero escape garbage.
 
+## Minimal SDKs
+
+Drop-in, zero-dependency Draft `v=0` SDKs (each under 200 lines) backed by a shared conformance suite ([`sdk/conformance/vectors.json`](sdk/conformance/vectors.json)):
+
+- **TypeScript**: [`sdk/ts/osc7588.ts`](sdk/ts/osc7588.ts) — `node --experimental-strip-types --test sdk/ts/osc7588.test.ts`
+- **Rust**: [`sdk/rust/src/lib.rs`](sdk/rust/src/lib.rs) — `cargo test --manifest-path sdk/rust/Cargo.toml --offline`
+- **Go**: [`sdk/go/osc7588.go`](sdk/go/osc7588.go) — `cd sdk/go && go test -v ./...`
+
+Zero-side-effect fallback example (TypeScript):
+
+```ts
+import { Session } from "./sdk/ts/osc7588.ts";
+
+const mvs = new Session();
+process.stdout.write(mvs.probe()); // ESC]7588;cap;q ST + CSI c (DA1)
+
+// Feed stdin chunks until DA1 settles:
+mvs.feed(stdinChunk);
+if (mvs.supported) {
+  process.stdout.write(mvs.enter({ alt: 1, gen: 1 }));
+  for (const vp of mvs.viewports.values()) {
+    process.stdout.write(mvs.frame(vp.id, render(vp), { seq: 1, full: true }));
+  }
+  process.stdout.write(mvs.leave());
+} else if (mvs.supported === false) {
+  // Unsupported terminal: enter()/leave() emit "", frame() returns raw payload untouched
+  process.stdout.write(mvs.frame("0", renderSinglePty()));
+}
+```
+
 ## Reference Implementations & Status
 
 - **Specification**: Draft `v=0` ([`SPEC.md`](SPEC.md)). Issues and PRs from terminal, multiplexer, and TUI maintainers are welcome before freezing `v=1`.

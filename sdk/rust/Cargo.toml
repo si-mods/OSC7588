@@ -1,0 +1,8 @@
+[package]
+name = "osc7588"
+version = "0.1.0"
+edition = "2021"
+license = "CC0-1.0"
+description = "Zero-dependency OSC 7588 (MVS Draft v=0) SDK"
+
+[dependencies]
