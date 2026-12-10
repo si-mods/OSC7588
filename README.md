@@ -6,9 +6,11 @@
 
 ## Live Example
 
-![OSC 7588 live simultaneous dual-viewport render](assets/example-dual-viewport.png)
+![OSC 7588 live simultaneous dual-viewport demo](assets/example-dual-viewport.gif)
 
-A single `omp` process running inside one GoRex session simultaneously renders a `140×40` dark desktop surface and a `45×25` light mobile surface over one PTY. Both clients share one live composer and application state while each viewport lays out text, borders, and dark/light palettes natively at its own dimensions.
+> **Full-resolution downloads:** [1080p 30fps MP4 video (`example-dual-viewport.mp4`, 640 KB)](assets/example-dual-viewport.mp4) · [Static 2× PNG (`example-dual-viewport.png`)](assets/example-dual-viewport.png)
+
+A single `omp` process running inside one GoRex session simultaneously renders a `140×40` dark desktop surface and a `45×25` light mobile surface over one PTY — demonstrating live synchronized typing, independent phone resizing (`45 → 54 → 64 → 52 → 36 → 45` cols with `0` bytes redrawn on desktop), and live per-viewport light/dark theme switching.
 
 ## Why OSC 7588?
 
