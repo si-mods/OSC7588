@@ -68,6 +68,44 @@ App  -> Host: ESC]7588;mode;leave ST
 - **Per-device isolation**: independent width/height, scroll position, selection, SGR mouse hit-testing, dark/light theme, `vis=0` render pausing, and Kitty graphics capability (`img=0|1`).
 - **Crash-safe**: synchronous `tcgetpgrp` + `termios` guards locally, shell-integration markers (`OSC 133`) over SSH, and abnormal-teardown surface-`0` mode reset so `SIGKILL` never wedges the shell.
 
+## How OSC 7588 Compares
+
+| Approach | Per-client layout (`140×40` + `45×25`) | Full-screen TUI & SGR mouse | Per-client `theme` / `img` / `touch` | Plain `ssh` / `docker exec` | Openness |
+| --- | --- | --- | --- | --- | --- |
+| **Single-grid multiplexers** (`tmux`, `screen`, `Zellij`, `WezTerm` mux) | No — one shared PTY `winsize` (`smallest`, `largest`, or `latest`) | Accurate only at the chosen size; other clients clip or pad | No (single shared PTY stream) | Yes | Open source |
+| **Client-side reflow / independent scrollback** (emulator reflow, Rex multiplayer scrollback) | Partial — reflows text or scrollback, not app-level layout | Breaks box-drawing, fixed tables, and SGR mouse coordinates on width mismatch | Partial — client styling only; app cannot adapt output | Varies | Mixed (open emulators to closed-source stacks) |
+| **Out-of-band RPC / companion sockets** (custom IPC, web bridges) | Yes (app-specific) | Yes (non-VT custom UI) | Yes | No (needs extra sockets or port forwarding) | App-specific |
+| **OSC 7588 (MVS)** | **Yes** — app emits native VT frames per viewport | **Yes** — per-viewport geometry & source-tagged `in;src` input | **Yes** (`theme`, `img`, `touch`, `vis`, `focus`, `px`) | **Yes** — 1 PTY fd, zero env tokens, 1-RTT `DA1` fallback | **Public domain (CC0 1.0)** |
+
+> **Complementary, not competing:** Single-layer terminal/multiplexer architectures (WezTerm, Zellij 0.46's built-in terminal, GoRex, or `libghostty`-based clients) solve double-parsing between PTY and renderer; session-level protocols like [OSC 7501](https://mitchellh.com/writing/program-status-osc7501) add semantic status signaling. OSC 7588 addresses the orthogonal single-`winsize` PTY bottleneck so any supporting host and TUI can render native multi-device viewports simultaneously.
+
+## Community Context & Related Discussions
+
+OSC 7588 grew out of long-standing multi-device multiplexer pain points and recent community discussions on terminal architecture and open protocols:
+
+### Multi-Client & Multi-Device Sizing
+- [Zellij #4253 — Independent Per-Client Layout Rendering in Shared Sessions (Multi-Device Support)](https://github.com/zellij-org/zellij/issues/4253) — desktop + mobile/tablet shared-session layout constraints.
+- [Zellij #3111 — Mob programming with different resolutions](https://github.com/zellij-org/zellij/issues/3111) — multi-client resolution mismatches in shared terminal sessions.
+- [tmux Wiki FAQ](https://github.com/tmux/tmux/wiki/FAQ) — single-grid client sizing trade-offs (`window-size`: `smallest`, `largest`, `latest`).
+- [WezTerm Multiplexing](https://wezterm.org/multiplexing.html) — integrated terminal + multiplexer domains that avoid double-parsing while sharing a single PTY grid per pane.
+
+### Terminal Multiplexer Architecture & Open Protocols
+- [Superlogical — Rex is now available to everyone](https://www.superlogical.com/updates/rex-available-to-everyone) ([Hacker News discussion](https://news.ycombinator.com/item?id=50749139)) — Rex launch and broader debate on native clients, remote persistence, and multiplexer design.
+- [Zellij — Our position on Rex and Superlogical](https://zellij.dev/news/rex-closed-source/) & [Zellij 0.46: built-in terminal, attention inbox, session previews](https://zellij.dev/news/terminal-inbox-session-previews/) ([HN](https://news.ycombinator.com/item?id=50452313)) — open-ecosystem response highlighting single-layer built-in terminals and rapid adoption of open OSC protocols.
+- [Changelog — If Mitchell Hashimoto succeeds, Tmux & Zellij will disappear](https://www.youtube.com/watch?v=o-qtso47ECk) — discussion of structural limits in traditional nested multiplexers.
+- [Mitchell Hashimoto — A Terminal Protocol for Program Status (OSC 7501)](https://mitchellh.com/writing/program-status-osc7501) ([Hacker News discussion](https://news.ycombinator.com/item?id=49984159)) — sibling in-band OSC protocol rapidly adopted across Ghostty, Rex, Zellij, GoRex, and coding agents.
+
+## Try It
+
+Run the zero-dependency Python 3 reference client ([`examples/demo.py`](examples/demo.py)) to test any OSC 7588 host implementation or verify 1-RTT fallback in a legacy terminal:
+
+```bash
+python3 examples/demo.py
+```
+
+- In an OSC 7588 host: wide viewports (`cols >= 80`) render a 2-column scrollable log + live viewport metadata panel, narrow viewports (`cols < 80`) switch to a compact 1-column layout, each viewport honors `theme=dark|light`, mouse wheel / `Up`/`Down` scrolls only the originating `in;src` viewport, typing updates the shared bottom bar everywhere, and `q` / `Ctrl-C` cleanly emits `mode;leave`.
+- In any non-MVS terminal: the `DA1`-fenced `cap;q` probe falls back in one round trip and exits cleanly with zero escape garbage.
+
 ## Reference Implementations & Status
 
 - **Specification**: Draft `v=0` ([`SPEC.md`](SPEC.md)). Issues and PRs from terminal, multiplexer, and TUI maintainers are welcome before freezing `v=1`.
