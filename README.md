@@ -4,6 +4,12 @@
 
 > **Read the full specification:** [`SPEC.md`](SPEC.md)
 
+## Live Example
+
+![OSC 7588 live simultaneous dual-viewport render](assets/example-dual-viewport.png)
+
+A single `omp` process running inside one GoRex session simultaneously renders a `140×40` dark desktop surface and a `45×25` light mobile surface over one PTY. Both clients share one live composer and application state while each viewport lays out text, borders, and dark/light palettes natively at its own dimensions.
+
 ## Why OSC 7588?
 
 A POSIX PTY exposes a single `struct winsize` and one unframed `stdout` byte stream because traditional programs lay out text on the producer side before emitting ANSI bytes.
