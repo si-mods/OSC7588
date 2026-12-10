@@ -81,6 +81,10 @@ App  -> Host: ESC]7588;mode;leave ST
 
 ## Community Context & Related Discussions
 
+### Active OSC 7588 RFC Threads
+- [Ghostty Discussions #15566 — RFC: OSC 7588 (Multi-Viewport Surface Protocol)](https://github.com/ghostty-org/ghostty/discussions/15566) — terminal emulator & `libghostty-vt` protocol design discussion.
+- [oh-my-pi #22396 — RFC(tui): multi-viewport rendering over a single PTY via OSC 7588 (MVS)](https://github.com/can1357/oh-my-pi/issues/22396) — coding-agent TUI (`packages/tui`) multi-viewport integration proposal.
+
 OSC 7588 grew out of long-standing multi-device multiplexer pain points and recent community discussions on terminal architecture and open protocols:
 
 ### Multi-Client & Multi-Device Sizing
