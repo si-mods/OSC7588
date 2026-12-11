@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency OSC 7588 (MVS) Draft v=0 reference client demo.
+"""Zero-dependency OSC 7588 (MVS Draft 0.2, v=0:rev=2) reference client demo.
 
 Run inside any OSC 7588 host (or a plain terminal to verify 1-RTT DA1-fenced
 single-PTY fallback). Uses only the Python 3 standard library.
@@ -10,18 +10,21 @@ from __future__ import annotations
 import os
 import re
 import select
-import shutil
 import signal
 import sys
 import termios
 import time
 
 ESC, ST = "\x1b", "\x1b\\"
-DA1_RE = re.compile(rb"^\x1b\[\??[0-9;]*c")
+DA1_RE = re.compile(rb"^\x1b\[\?[0-9;]*c")
 SGR_MOUSE_RE = re.compile(rb"^\x1b\[<(\d+);(\d+);(\d+)([Mm])")
 CSI_RE = re.compile(rb"^\x1b\[[0-?]*[ -/]*[@-~]")
+CMD_RE = re.compile(r"^(\?|[a-z0-9_-]+)$")
 KEY_RE = re.compile(r"^[a-z0-9_-]+$")
-VAL_RE = re.compile(r"^[\x21-\x3a\x3c-\x7e]+$")
+VAL_RE = re.compile(r"^[\x21-\x39\x3c-\x7e]+$")
+VPID_RE = re.compile(r"^[A-Za-z0-9._-]{6,32}$")
+TOK_RE = re.compile(r"^[A-Za-z0-9_-]{8,32}$")
+UINT_RE = re.compile(r"^(0|[1-9][0-9]*)$")
 
 SAMPLE_LOG = [
     (
@@ -35,39 +38,93 @@ SAMPLE_LOG = [
 ]
 
 
-def osc(group: str, verb: str, **params: object) -> str:
-    parts = [group, verb, *(f"{k}={v}" for k, v in params.items() if v is not None and v != "")]
-    return f"{ESC}]7588;{';'.join(parts)}{ST}"
+def osc(cmd: str, **params: object) -> str:
+    kvs = [f"{k}={v}" for k, v in params.items() if v is not None and v != ""]
+    body = f"{cmd};{':'.join(kvs)}" if kvs else cmd
+    return f"{ESC}]7588;{body}{ST}"
 
 
-def parse_osc7588(payload: bytes) -> tuple[str, str, dict[str, str]] | None:
-    if len(payload) > 4096:
+def parse_uint(val: str | None, lo: int = 0, hi: int = (1 << 64) - 1) -> int | None:
+    if val is None or not UINT_RE.match(val):
+        return None
+    n = int(val)
+    return n if lo <= n <= hi else None
+
+
+def valid_param(cmd: str, k: str, v: str) -> bool:
+    u32_max, u64_max = (1 << 32) - 1, (1 << 64) - 1
+    if k == "v":
+        if cmd == "?":
+            parts = v.split(",")
+            return 1 <= len(parts) <= 8 and all(parse_uint(p, 0, u32_max) is not None for p in parts)
+        return parse_uint(v, 0, u32_max) is not None
+    if k == "rev":
+        return parse_uint(v, 0, u32_max) is not None
+    if k == "tok":
+        return bool(TOK_RE.match(v))
+    if k == "max_frame":
+        return parse_uint(v, 1, u32_max) is not None
+    if k == "feat":
+        return all(KEY_RE.match(t) for t in v.split(","))
+    if k == "gen":
+        return parse_uint(v, 0, u64_max) is not None
+    if k == "id":
+        return ((cmd in ("in", "begin")) and v == "0") or bool(VPID_RE.match(v))
+    if k in ("c", "r"):
+        return parse_uint(v, 1, 4096) is not None
+    if k == "px":
+        parts = v.split("x")
+        return len(parts) == 2 and all(parse_uint(p, 1, u32_max) is not None for p in parts)
+    if k in ("vis", "focus", "img", "redraw"):
+        return v in ("0", "1")
+    if k == "theme":
+        return v in ("dark", "light")
+    return True
+
+
+def parse_osc7588(payload: bytes) -> tuple[str, dict[str, str]] | None:
+    if not payload or len(payload) > 4096:
         return None
     try:
-        parts = payload.decode("ascii").split(";")
+        text = payload.decode("ascii")
     except UnicodeDecodeError:
         return None
-    if len(parts) < 2 or not (KEY_RE.match(parts[0]) and KEY_RE.match(parts[1])):
+    if ";" in text:
+        cmd, rest = text.split(";", 1)
+        if not rest:
+            return None
+    else:
+        cmd, rest = text, ""
+    if not CMD_RE.match(cmd):
         return None
     kv: dict[str, str] = {}
-    for item in parts[2:]:
-        if "=" not in item:
-            return None
-        k, v = item.split("=", 1)
-        if not KEY_RE.match(k) or not VAL_RE.match(v) or k in kv:
-            return None
-        kv[k] = v
-    return parts[0], parts[1], kv
-
-
-def uint(val: str | None, default: int, lo: int = 0, hi: int = 1 << 63) -> int:
-    return int(val) if val is not None and val.isdigit() and lo <= int(val) <= hi else default
+    if rest:
+        for item in rest.split(":"):
+            if "=" not in item:
+                return None
+            k, v = item.split("=", 1)
+            if not KEY_RE.match(k) or not VAL_RE.match(v) or k in kv or not valid_param(cmd, k, v):
+                return None
+            kv[k] = v
+    if cmd == "cap" and ("v" not in kv or "tok" not in kv or (kv["v"] == "0" and "rev" not in kv)):
+        return None
+    if cmd in ("enter", "leave") and "tok" not in kv:
+        return None
+    if cmd in ("vp", "begin") and ("id" not in kv or ("c" in kv) != ("r" in kv)):
+        return None
+    if cmd == "in" and "id" not in kv:
+        return None
+    return cmd, kv
 
 
 def write_all(fd: int, text: str) -> None:
     view = memoryview(text.encode("utf-8"))
     while view:
         view = view[os.write(fd, view) :]
+
+
+def sanitize_payload(text: str) -> str:
+    return text.replace("\x1b]7588;", "")
 
 
 def wrap(lines: list[str], width: int) -> list[str]:
@@ -88,11 +145,9 @@ def render_vp(vp: dict, log: list[str], draft: str, vp_count: int, last_src: str
     dim = f"{ESC}[38;2;100;116;139m"
     bar = f"{ESC}[48;2;226;232;240m{ESC}[38;2;15;23;42m" if light else f"{ESC}[48;2;30;41;59m{ESC}[38;2;248;250;252m"
 
-    vp["seq"] += 1
-    title = f" OSC 7588 MVS | id={vp['id']} | {c}x{r} | {vp['theme']} | focus={vp['focus']} "
-    out = [
-        osc("f", "begin", id=vp["id"], seq=vp["seq"], full=1),
-        f"{ESC}[?1000h{ESC}[?1006h{ESC}[?25l{bg}{ESC}[2J{ESC}[H",
+    title = f" OSC 7588 MVS (v=0:rev=2) | id={vp['id']} | {c}x{r} | {vp['theme']} | focus={vp['focus']} "
+    body = [
+        f"{ESC}[0m{ESC}[r{ESC}[?6l{ESC}[H{ESC}[?1000h{ESC}[?1006h{ESC}[?25l{bg}{ESC}[2J{ESC}[H",
         f"{ESC}[1;1H{hdr}{pad(title, c)}{ESC}[0m{bg}",
     ]
     body_rows = max(1, r - 2)
@@ -106,36 +161,57 @@ def render_vp(vp: dict, log: list[str], draft: str, vp_count: int, last_src: str
             " Viewport Metadata", " " + "-" * (side_w - 2),
             f" id       : {vp['id']}", f" size     : {c}x{r}",
             f" pixels   : {vp['px'] or 'n/a'}", f" theme    : {vp['theme']}",
-            f" focus    : {vp['focus']}", f" touch    : {vp['touch']}",
-            f" img (U=1): {vp['img']}", f" scroll   : {vp['scroll']}/{max_scr}",
-            f" clients  : {vp_count}", f" in;src   : {last_src}", "",
+            f" focus    : {vp['focus']}", f" img (U=1): {vp['img']}",
+            f" scroll   : {vp['scroll']}/{max_scr}", f" clients  : {vp_count}",
+            f" in       : {last_src}", "",
             " Controls:", "  wheel / Up,Down : scroll",
             "  type + Enter    : append", "  q / Ctrl-C      : quit",
         ]
         for row in range(body_rows):
             ltxt = pad(vis[row] if row < len(vis) else "", left_w)
             rtxt = pad(meta[row] if row < len(meta) else "", side_w)
-            out.append(f"{ESC}[{row + 2};1H{bg}{ltxt}{dim}│{acc if row == 0 else bg}{rtxt}")
+            body.append(f"{ESC}[{row + 2};1H{bg}{ltxt}{dim}│{acc if row == 0 else bg}{rtxt}")
     else:
         log_rows = max(1, body_rows - 1)
         wrapped = wrap(log, c)
         max_scr = max(0, len(wrapped) - log_rows)
         vp["scroll"] = max(0, min(vp["scroll"], max_scr))
-        status = f" {c}x{r} {vp['theme']} f={vp['focus']} t={vp['touch']} scr={vp['scroll']}/{max_scr} "
-        out.append(f"{ESC}[2;1H{acc}{pad(status, c)}{bg}")
+        status = f" {c}x{r} {vp['theme']} f={vp['focus']} scr={vp['scroll']}/{max_scr} "
+        body.append(f"{ESC}[2;1H{acc}{pad(status, c)}{bg}")
         vis = wrapped[vp["scroll"] : vp["scroll"] + log_rows]
         for row in range(log_rows):
-            out.append(f"{ESC}[{row + 3};1H{bg}{pad(vis[row] if row < len(vis) else '', c)}")
+            body.append(f"{ESC}[{row + 3};1H{bg}{pad(vis[row] if row < len(vis) else '', c)}")
 
     hint = " [wheel/Up/Dn | q quit]" if c >= 60 else " [q]"
     prompt = pad(f"> {draft}_", max(1, c - len(hint))) + hint
-    out.append(f"{ESC}[{r};1H{bar}{pad(prompt, c)}{ESC}[0m{osc('f', 'end', id=vp['id'], seq=vp['seq'])}")
-    return "".join(out)
+    body.append(f"{ESC}[{r};1H{bar}{pad(prompt, c)}{ESC}[0m")
+    payload = sanitize_payload("".join(body))
+    return osc("begin", id=vp["id"], c=c, r=r) + payload + osc("end")
 
 
-def next_token(buf: bytearray, allow_bare_esc: bool) -> tuple[str, object] | None:
+def next_token(
+    buf: bytearray, allow_bare_esc: bool, detect_da1: bool = False, state: dict[str, bool] | None = None
+) -> tuple[str, object] | None:
     if not buf:
         return None
+    if state and state.get("drop"):
+        i = 0
+        while i < len(buf) and buf[i] not in (0x07, 0x18, 0x1A, 0x1B):
+            i += 1
+        if i == len(buf):
+            del buf[:]
+            return None
+        if buf[i] == 0x1B and i + 1 == len(buf):
+            del buf[:i]
+            return None
+        if buf[i] == 0x1B and buf[i + 1] == ord("\\"):
+            del buf[: i + 2]
+        elif buf[i] == 0x1B:
+            del buf[:i]
+        else:
+            del buf[: i + 1]
+        state["drop"] = False
+        return ("other", b"")
     if buf[0] != 0x1B:
         b0 = buf[0]
         need = 1 if b0 < 0x80 else 2 if (b0 & 0xE0) == 0xC0 else 3 if (b0 & 0xF0) == 0xE0 else 4 if (b0 & 0xF8) == 0xF0 else 1
@@ -150,24 +226,45 @@ def next_token(buf: bytearray, allow_bare_esc: bool) -> tuple[str, object] | Non
             return ("char", ESC)
         return None
     if buf[1] == ord("]"):
-        st = buf.find(b"\x1b\\", 2)
-        for abort in (0x07, 0x18, 0x1A):
-            pos = buf.find(abort, 2)
-            if pos != -1 and (st == -1 or pos < st):
-                del buf[: pos + 1]
-                return ("other", b"")
-        if st == -1:
-            if len(buf) > 4096:
-                del buf[:]
+        hdr = b"\x1b]7588;"
+        lim = min(len(buf), len(hdr))
+        if buf[:lim] != hdr[:lim]:
+            raw = bytes(buf[:2])
+            del buf[:2]
+            return ("other", raw)
+        if len(buf) < len(hdr):
             return None
-        body = bytes(buf[2:st])
-        del buf[: st + 2]
-        if body.startswith(b"7588;"):
-            parsed = parse_osc7588(body[5:])
-            return ("mvs", parsed) if parsed else ("other", b"")
-        return ("other", body)
+        i = len(hdr)
+        while i < len(buf) and buf[i] not in (0x07, 0x18, 0x1A, 0x1B):
+            i += 1
+        if i == len(buf):
+            if len(buf) - len(hdr) > 4096:
+                del buf[:]
+                if state is not None:
+                    state["drop"] = True
+            return None
+        if buf[i] == 0x1B and i + 1 == len(buf):
+            if i - len(hdr) > 4096:
+                del buf[:i]
+                if state is not None:
+                    state["drop"] = True
+            return None
+        is_bel = buf[i] == 0x07
+        is_st = buf[i] == 0x1B and buf[i + 1] == ord("\\")
+        body = bytes(buf[len(hdr) : i])
+        if is_st:
+            del buf[: i + 2]
+        elif buf[i] == 0x1B:
+            del buf[:i]
+        else:
+            del buf[: i + 1]
+        if (is_bel or is_st) and len(body) <= 4096:
+            parsed = parse_osc7588(body)
+            if parsed is not None:
+                return ("mvs", parsed)
+        return ("other", b"")
     if buf[1] == ord("["):
-        if m := DA1_RE.match(buf):
+        if detect_da1 and (m := DA1_RE.match(buf)):
             seq = bytes(m.group(0))
             del buf[: m.end()]
             return ("da1", seq)
@@ -198,7 +295,7 @@ def main() -> int:
     raw[0] &= ~(termios.IXON | termios.ICRNL)
     raw[3] &= ~(termios.ICANON | termios.ECHO | termios.ISIG | termios.IEXTEN)
     raw[6][termios.VMIN], raw[6][termios.VTIME] = 1, 0
-    active, stop = False, False
+    active, stop, lease_tok = False, False, ""
 
     def on_sig(_s: int, _f: object) -> None:
         nonlocal stop
@@ -209,8 +306,8 @@ def main() -> int:
 
     try:
         termios.tcsetattr(in_fd, termios.TCSANOW, raw)
-        write_all(out_fd, osc("cap", "q") + f"{ESC}[c")
-        buf, cap, got_da1, deadline = bytearray(), None, False, time.monotonic() + 1.5
+        write_all(out_fd, osc("?", v=0, rev=2) + f"{ESC}[c")
+        buf, scan_state, cap, got_da1, deadline = bytearray(), {"drop": False}, None, False, time.monotonic() + 1.5
         while not got_da1 and time.monotonic() < deadline:
             if not select.select([in_fd], [], [], max(0.01, deadline - time.monotonic()))[0]:
                 break
@@ -218,25 +315,30 @@ def main() -> int:
             if not chunk:
                 break
             buf.extend(chunk)
-            while (tok := next_token(buf, False)) is not None:
-                if tok[0] == "mvs" and tok[1][:2] == ("cap", "r"):
-                    cap = tok[1][2]
+            while (tok := next_token(buf, False, detect_da1=True, state=scan_state)) is not None:
+                if tok[0] == "mvs" and tok[1][0] == "cap":
+                    cap = tok[1][1]
                 elif tok[0] == "da1":
                     got_da1 = True
                     break
 
-        if cap is None or cap.get("v") != "0":
+        tok_val = cap.get("tok", "") if cap else ""
+        if cap is None or cap.get("v") != "0" or cap.get("rev") != "2" or not TOK_RE.match(tok_val):
             termios.tcsetattr(in_fd, termios.TCSADRAIN, orig)
-            msg = "OSC 7588 (MVS) not advertised by host; falling back cleanly to single-PTY mode." if cap is None else f"Unsupported OSC 7588 version v={cap.get('v')!r} (expected v=0); single-PTY fallback."
+            msg = (
+                "OSC 7588 (MVS) not advertised by host; falling back cleanly to single-PTY mode."
+                if cap is None
+                else f"Unsupported OSC 7588 v={cap.get('v')!r} rev={cap.get('rev')!r} (expected v=0:rev=2); single-PTY fallback."
+            )
             print(msg)
             return 0
 
-        # Clear sticky surface-0 modes before entering MVS (SPEC.md section 7.4).
-        write_all(out_fd, f"{ESC}[?2048l{ESC}[?2031l{ESC}[?1004l{ESC}[?2004l{ESC}[=0;1u{osc('mode', 'enter', alt=1, gen=1)}")
+        lease_tok = tok_val
+        # Clear sticky surface-0 modes before entering MVS (SPEC.md section 7).
+        write_all(out_fd, f"{ESC}[?2048l{ESC}[?2031l{ESC}[?1004l{ESC}[?2004l{ESC}[=0;1u{osc('enter', tok=lease_tok, v=0, rev=2, gen=1)}")
         active = True
-        fb = shutil.get_terminal_size((80, 24))
         vps: dict[str, dict] = {}
-        log, draft, active_src, synced = list(SAMPLE_LOG), "", "0", False
+        log, draft, active_src, synced, touch_seq = list(SAMPLE_LOG), "", "0", False, 0
 
         def draw(vid: str) -> None:
             if (vp := vps.get(vid)) and vp["vis"]:
@@ -246,8 +348,19 @@ def main() -> int:
             for vid in list(vps):
                 draw(vid)
 
+        def canonical_id() -> str:
+            best_id, best_seq = "", -1
+            for k, v in vps.items():
+                if not v["vis"]:
+                    continue
+                if v["focus"]:
+                    return k
+                if v["touch_seq"] > best_seq:
+                    best_id, best_seq = k, v["touch_seq"]
+            return best_id
+
         def scroll(delta: int) -> None:
-            vid = active_src if active_src in vps else next((k for k, v in vps.items() if v["focus"]), "")
+            vid = active_src if active_src in vps and vps[active_src]["vis"] else canonical_id()
             if vid in vps:
                 vps[vid]["scroll"] = max(0, vps[vid]["scroll"] + delta)
                 draw(vid)
@@ -259,47 +372,60 @@ def main() -> int:
                 if not chunk:
                     break
                 buf.extend(chunk)
-            while (tok := next_token(buf, not rdy)) is not None:
+            while (tok := next_token(buf, not rdy, detect_da1=False, state=scan_state)) is not None:
                 kind, val = tok
                 if kind == "mvs":
-                    grp, verb, kv = val
+                    cmd, kv = val
                     vid = kv.get("id", "")
-                    if grp == "vp" and verb == "add" and vid and vid != "0":
-                        p = vps.get(vid, {})
-                        vps[vid] = {
-                            "id": vid, "c": uint(kv.get("c"), p.get("c", fb.columns), 1, 1000),
-                            "r": uint(kv.get("r"), p.get("r", fb.lines), 1, 1000), "px": kv.get("px", p.get("px", "")),
-                            "vis": uint(kv.get("vis"), p.get("vis", 1), 0, 1), "focus": uint(kv.get("focus"), p.get("focus", 0), 0, 1),
-                            "touch": uint(kv.get("touch"), p.get("touch", 0), 0, 1), "theme": kv.get("theme", p.get("theme", "dark")),
-                            "img": uint(kv.get("img"), p.get("img", 0), 0, 1), "scroll": p.get("scroll", 0), "seq": p.get("seq", 0),
-                        }
-                        if synced:
+                    if cmd == "vp" and VPID_RE.match(vid):
+                        c_val = parse_uint(kv.get("c"), 1, 4096) if "c" in kv else None
+                        r_val = parse_uint(kv.get("r"), 1, 4096) if "r" in kv else None
+                        if ("c" in kv) != ("r" in kv) or (("c" in kv) and (c_val is None or r_val is None)):
+                            continue
+                        existed = vid in vps
+                        if not existed and (c_val is None or r_val is None):
+                            continue
+                        prev_vis = vps[vid]["vis"] if existed else 1
+                        if not existed:
+                            vps[vid] = {
+                                "id": vid, "c": c_val, "r": r_val, "px": "", "vis": 1,
+                                "focus": 0, "theme": "dark", "img": 0, "scroll": 0, "touch_seq": 0,
+                            }
+                        vp = vps[vid]
+                        if c_val is not None and r_val is not None:
+                            vp["c"], vp["r"] = c_val, r_val
+                        if "px" in kv:
+                            vp["px"] = kv["px"]
+                        if "vis" in kv and kv["vis"] in ("0", "1"):
+                            vp["vis"] = int(kv["vis"])
+                        if "focus" in kv and kv["focus"] in ("0", "1"):
+                            if kv["focus"] == "1":
+                                for o in vps.values():
+                                    o["focus"] = 0
+                            vp["focus"] = int(kv["focus"])
+                        if "theme" in kv and kv["theme"] in ("dark", "light"):
+                            vp["theme"] = kv["theme"]
+                        if "img" in kv and kv["img"] in ("0", "1"):
+                            vp["img"] = int(kv["img"])
+                        touch_seq += 1
+                        vp["touch_seq"] = touch_seq
+                        if prev_vis == 1 and vp["vis"] == 0 and active_src == vid:
+                            active_src = "0"
+                        if synced or kv.get("redraw") == "1":
                             draw(vid)
-                    elif grp == "vp" and verb == "sync":
+                    elif cmd == "sync":
                         synced = True
                         draw_all()
-                    elif grp == "vp" and verb == "resize" and vid in vps:
-                        vps[vid]["c"], vps[vid]["r"] = uint(kv.get("c"), vps[vid]["c"], 1, 1000), uint(kv.get("r"), vps[vid]["r"], 1, 1000)
-                        if "px" in kv:
-                            vps[vid]["px"] = kv["px"]
-                        draw(vid)
-                    elif grp == "vp" and verb == "state" and vid in vps:
-                        for k in ("vis", "focus"):
-                            if k in kv:
-                                vps[vid][k] = uint(kv[k], vps[vid][k], 0, 1)
-                        if "theme" in kv:
-                            vps[vid]["theme"] = kv["theme"]
-                        draw(vid)
-                    elif grp == "vp" and verb == "redraw" and vid in vps:
-                        draw(vid)
-                    elif grp == "vp" and verb == "rm":
-                        vps.pop(vid, None)
-                        active_src = "0" if active_src == vid else active_src
-                        draw_all()
-                    elif grp == "vp" and verb == "reset":
-                        vps.clear()
-                        active_src, synced = "0", False
-                    elif grp == "in" and verb == "src" and vid:
+                    elif cmd == "rm":
+                        if not vid:
+                            vps.clear()
+                            active_src = "0"
+                        elif VPID_RE.match(vid):
+                            vps.pop(vid, None)
+                            if active_src == vid:
+                                active_src = "0"
+                            draw_all()
+                    elif cmd == "in" and (vid == "0" or VPID_RE.match(vid)):
                         active_src = vid
                 elif kind == "mouse" and val[3] == b"M" and val[0] in (64, 65):
                     scroll(-3 if val[0] == 64 else 3)
@@ -321,9 +447,10 @@ def main() -> int:
                         draft += ch
                         draw_all()
     finally:
-        if active:
+        if active and lease_tok:
             try:
-                write_all(out_fd, osc("mode", "leave"))
+                write_all(out_fd, osc("leave", tok=lease_tok))
+                termios.tcdrain(out_fd)
             except OSError:
                 pass
         try:
