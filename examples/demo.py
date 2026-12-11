@@ -51,6 +51,37 @@ def parse_uint(val: str | None, lo: int = 0, hi: int = (1 << 64) - 1) -> int | N
     return n if lo <= n <= hi else None
 
 
+def valid_param(cmd: str, k: str, v: str) -> bool:
+    u32_max, u64_max = (1 << 32) - 1, (1 << 64) - 1
+    if k == "v":
+        if cmd == "?":
+            parts = v.split(",")
+            return 1 <= len(parts) <= 8 and all(parse_uint(p, 0, u32_max) is not None for p in parts)
+        return parse_uint(v, 0, u32_max) is not None
+    if k == "rev":
+        return parse_uint(v, 0, u32_max) is not None
+    if k == "tok":
+        return bool(TOK_RE.match(v))
+    if k == "max_frame":
+        return parse_uint(v, 1, u32_max) is not None
+    if k == "feat":
+        return all(KEY_RE.match(t) for t in v.split(","))
+    if k == "gen":
+        return parse_uint(v, 0, u64_max) is not None
+    if k == "id":
+        return ((cmd in ("in", "begin")) and v == "0") or bool(VPID_RE.match(v))
+    if k in ("c", "r"):
+        return parse_uint(v, 1, 4096) is not None
+    if k == "px":
+        parts = v.split("x")
+        return len(parts) == 2 and all(parse_uint(p, 1, u32_max) is not None for p in parts)
+    if k in ("vis", "focus", "img", "redraw"):
+        return v in ("0", "1")
+    if k == "theme":
+        return v in ("dark", "light")
+    return True
+
+
 def parse_osc7588(payload: bytes) -> tuple[str, dict[str, str]] | None:
     if not payload or len(payload) > 4096:
         return None
@@ -72,9 +103,17 @@ def parse_osc7588(payload: bytes) -> tuple[str, dict[str, str]] | None:
             if "=" not in item:
                 return None
             k, v = item.split("=", 1)
-            if not KEY_RE.match(k) or not VAL_RE.match(v) or k in kv:
+            if not KEY_RE.match(k) or not VAL_RE.match(v) or k in kv or not valid_param(cmd, k, v):
                 return None
             kv[k] = v
+    if cmd == "cap" and ("v" not in kv or "tok" not in kv or (kv["v"] == "0" and "rev" not in kv)):
+        return None
+    if cmd in ("enter", "leave") and "tok" not in kv:
+        return None
+    if cmd in ("vp", "begin") and ("id" not in kv or ("c" in kv) != ("r" in kv)):
+        return None
+    if cmd == "in" and "id" not in kv:
+        return None
     return cmd, kv
 
 
@@ -150,9 +189,29 @@ def render_vp(vp: dict, log: list[str], draft: str, vp_count: int, last_src: str
     return osc("begin", id=vp["id"], c=c, r=r) + payload + osc("end")
 
 
-def next_token(buf: bytearray, allow_bare_esc: bool, detect_da1: bool = False) -> tuple[str, object] | None:
+def next_token(
+    buf: bytearray, allow_bare_esc: bool, detect_da1: bool = False, state: dict[str, bool] | None = None
+) -> tuple[str, object] | None:
     if not buf:
         return None
+    if state and state.get("drop"):
+        i = 0
+        while i < len(buf) and buf[i] not in (0x07, 0x18, 0x1A, 0x1B):
+            i += 1
+        if i == len(buf):
+            del buf[:]
+            return None
+        if buf[i] == 0x1B and i + 1 == len(buf):
+            del buf[:i]
+            return None
+        if buf[i] == 0x1B and buf[i + 1] == ord("\\"):
+            del buf[: i + 2]
+        elif buf[i] == 0x1B:
+            del buf[:i]
+        else:
+            del buf[: i + 1]
+        state["drop"] = False
+        return ("other", b"")
     if buf[0] != 0x1B:
         b0 = buf[0]
         need = 1 if b0 < 0x80 else 2 if (b0 & 0xE0) == 0xC0 else 3 if (b0 & 0xF0) == 0xE0 else 4 if (b0 & 0xF8) == 0xF0 else 1
@@ -181,8 +240,14 @@ def next_token(buf: bytearray, allow_bare_esc: bool, detect_da1: bool = False) -
         if i == len(buf):
             if len(buf) - len(hdr) > 4096:
                 del buf[:]
+                if state is not None:
+                    state["drop"] = True
             return None
         if buf[i] == 0x1B and i + 1 == len(buf):
+            if i - len(hdr) > 4096:
+                del buf[:i]
+                if state is not None:
+                    state["drop"] = True
             return None
         is_bel = buf[i] == 0x07
         is_st = buf[i] == 0x1B and buf[i + 1] == ord("\\")
@@ -242,7 +307,7 @@ def main() -> int:
     try:
         termios.tcsetattr(in_fd, termios.TCSANOW, raw)
         write_all(out_fd, osc("?", v=0, rev=2) + f"{ESC}[c")
-        buf, cap, got_da1, deadline = bytearray(), None, False, time.monotonic() + 1.5
+        buf, scan_state, cap, got_da1, deadline = bytearray(), {"drop": False}, None, False, time.monotonic() + 1.5
         while not got_da1 and time.monotonic() < deadline:
             if not select.select([in_fd], [], [], max(0.01, deadline - time.monotonic()))[0]:
                 break
@@ -250,7 +315,7 @@ def main() -> int:
             if not chunk:
                 break
             buf.extend(chunk)
-            while (tok := next_token(buf, False, detect_da1=True)) is not None:
+            while (tok := next_token(buf, False, detect_da1=True, state=scan_state)) is not None:
                 if tok[0] == "mvs" and tok[1][0] == "cap":
                     cap = tok[1][1]
                 elif tok[0] == "da1":
@@ -307,7 +372,7 @@ def main() -> int:
                 if not chunk:
                     break
                 buf.extend(chunk)
-            while (tok := next_token(buf, not rdy, detect_da1=False)) is not None:
+            while (tok := next_token(buf, not rdy, detect_da1=False, state=scan_state)) is not None:
                 kind, val = tok
                 if kind == "mvs":
                     cmd, kv = val

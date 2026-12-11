@@ -81,6 +81,10 @@ type vectors struct {
 		} `json:"validFrames"`
 		InvalidFrames []string `json:"invalidFrames"`
 	} `json:"frameWrapping"`
+	CapSecurity struct {
+		CapAfterDa1SameChunk      string `json:"capAfterDa1SameChunk"`
+		UnsolicitedCapWhileActive string `json:"unsolicitedCapWhileActive"`
+	} `json:"capSecurity"`
 	ChunkedStream struct {
 		Stream              string `json:"stream"`
 		ExpectedPassthrough string `json:"expectedPassthrough"`
@@ -148,11 +152,21 @@ func TestConformance(t *testing.T) {
 		if da1After || string(pt) != "\x1b[?62;22c" {
 			t.Fatalf("post-probe DA1: da1=%v pt=%q", da1After, pt)
 		}
+		s.Feed([]byte(v.CapSecurity.UnsolicitedCapWhileActive))
+		if s.Token != want.Token || !reflect.DeepEqual(*s.Capabilities, want) {
+			t.Fatalf("unsolicited cap overwrote state: tok=%q caps=%+v", s.Token, s.Capabilities)
+		}
 		if got := s.Leave(); got != v.ProbeSupported.ExpectedLeaveSeq {
 			t.Fatalf("leave=%q want %q", got, v.ProbeSupported.ExpectedLeaveSeq)
 		}
-		if s.Lease != "legacy" || s.Leave() != "" {
-			t.Fatalf("unexpected leave state: %q", s.Lease)
+		if s.Lease != "legacy" || s.Token != "" || s.Enter(u64ptr(2)) != "" || s.Leave() != "" {
+			t.Fatalf("unexpected leave state: lease=%q tok=%q", s.Lease, s.Token)
+		}
+		var sLate Session
+		sLate.Probe()
+		_, _, lateDa1 := sLate.Feed([]byte(v.CapSecurity.CapAfterDa1SameChunk))
+		if !lateDa1 || sLate.Ok() || sLate.Token != "" || sLate.Capabilities != nil {
+			t.Fatalf("late cap after DA1 was not ignored: ok=%v tok=%q caps=%+v", sLate.Ok(), sLate.Token, sLate.Capabilities)
 		}
 	})
 

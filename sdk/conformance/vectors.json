@@ -126,22 +126,28 @@
         "expectedPayload": "a\u001b[?62;22cb"
       },
       {
-        "name": "ignores-osc7588-inside-dcs",
-        "wire": "\u001b]7588;begin;id=k7m2x9\u001b\\\u001bPdcs\u001b]7588;end\u001b\\after\u001b]7588;end\u001b\\",
+        "name": "ignores-osc7588-inside-sos",
+        "wire": "\u001b]7588;begin;id=k7m2x9\u001b\\\u001bXsos\u001b]7588;end\u0007\u0018after\u001b\\ok\u001b]7588;end\u001b\\",
         "expectedId": "k7m2x9",
-        "expectedPayload": "\u001bPdcs\u001b]7588;end\u001b\\after"
+        "expectedPayload": "\u001bXsos\u001b]7588;end\u0007\u0018after\u001b\\ok"
       },
       {
-        "name": "ignores-osc7588-inside-apc",
-        "wire": "\u001b]7588;begin;id=k7m2x9\u001b\\\u001b_Ga=T;\u001b]7588;end\u001b\\ok\u001b]7588;end\u001b\\",
+        "name": "non-esc-substring-inside-dcs",
+        "wire": "\u001b]7588;begin;id=k7m2x9\u001b\\\u001bPdcs7588;end\u001b\\after\u001b]7588;end\u001b\\",
         "expectedId": "k7m2x9",
-        "expectedPayload": "\u001b_Ga=T;\u001b]7588;end\u001b\\ok"
+        "expectedPayload": "\u001bPdcs7588;end\u001b\\after"
       },
       {
-        "name": "ignores-osc7588-inside-other-osc",
-        "wire": "\u001b]7588;begin;id=k7m2x9\u001b\\\u001b]0;title\u001b]7588;end\u0007ok\u001b]7588;end\u001b\\",
+        "name": "non-esc-substring-inside-apc",
+        "wire": "\u001b]7588;begin;id=k7m2x9\u001b\\\u001b_Ga=T;7588;end\u001b\\ok\u001b]7588;end\u001b\\",
         "expectedId": "k7m2x9",
-        "expectedPayload": "\u001b]0;title\u001b]7588;end\u0007ok"
+        "expectedPayload": "\u001b_Ga=T;7588;end\u001b\\ok"
+      },
+      {
+        "name": "non-esc-substring-inside-other-osc",
+        "wire": "\u001b]7588;begin;id=k7m2x9\u001b\\\u001b]0;title7588;end\u0007ok\u001b]7588;end\u001b\\",
+        "expectedId": "k7m2x9",
+        "expectedPayload": "\u001b]0;title7588;end\u0007ok"
       }
     ],
     "invalidFrames": [
@@ -151,8 +157,14 @@
       "\u001b]7588;begin;id=k7m2x9\u001b\\payload\u001b]7588;end\u001b\\trailing",
       "\u001b]7588;begin;id=k7m2x9\u001b\\payload\u001b]7588;end\u001b\\\u001b",
       "\u001b]7588;begin;id=k7m2x9\u001b\\a\u001b]7588;begin;id=p4q8n1\u001b\\b\u001b]7588;end\u001b\\",
-      "\u001b]7588;begin;id=0\u001b\\discarded\u001b]7588;end\u001b\\"
+      "\u001b]7588;begin;id=0\u001b\\discarded\u001b]7588;end\u001b\\",
+      "\u001b]7588;begin;id=k7m2x9\u001b\\\u001b]0;title\u001b]7588;end\u0007after\u001b]7588;end\u001b\\",
+      "\u001b]7588;begin;id=k7m2x9\u001b\\\u001bPdcs\u001b]7588;end\u001b\\after\u001b]7588;end\u001b\\"
     ]
+  },
+  "capSecurity": {
+    "capAfterDa1SameChunk": "\u001b[?62;22c\u001b]7588;cap;v=0:rev=2:tok=spoof9999\u001b\\",
+    "unsolicitedCapWhileActive": "\u001b]7588;cap;v=0:rev=2:tok=spoof9999\u001b\\"
   },
   "chunkedStream": {
     "stream": "ÜÝa\u001b[A\u001b]7588;in;id=p4q8n1\u001b\\\u001b[<64;20;12M\u001b]7588;vp;id=p4q8n1:redraw=1\u0007hello",

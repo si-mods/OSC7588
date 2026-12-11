@@ -10,15 +10,15 @@ import (
 )
 
 const (
-	ProbeSeq                         = "\x1b]7588;?;v=0:rev=2\x1b\\\x1b[c"
-	MaxBodyBytes                     = 4096
-	DefaultMaxFrameBytes             = 4194304
-	vtGround, vtOtherOsc, vtStString = 0, 1, 2
+	ProbeSeq                                = "\x1b]7588;?;v=0:rev=2\x1b\\\x1b[c"
+	MaxBodyBytes                            = 4096
+	DefaultMaxFrameBytes                    = 4194304
+	vtGround, vtOtherOsc, vtStString, vtSos = 0, 1, 2, 3
 )
 
 var (
 	hdr       = []byte("\x1b]7588;")
-	vtTerms   = [3]string{"", "\x07\x18\x1a\x1b", "\x18\x1a\x1b"}
+	vtTerms   = [4]string{"", "\x07\x18\x1a\x1b", "\x18\x1a\x1b", "\x1b"}
 	reCmd     = regexp.MustCompile(`^(\?|[a-z0-9_-]+)$`)
 	reKey     = regexp.MustCompile(`^[a-z0-9_-]+$`)
 	reVal     = regexp.MustCompile(`^[\x21-\x39\x3c-\x7e]+$`)
@@ -221,10 +221,17 @@ func (sc *scanner) scan(chunk []byte, onPt func([]byte), onMsg func(*Message), o
 			} else if i := pos + rel; buf[i] == 0x1b && i+1 == n {
 				emit(i)
 				goto done
-			} else if buf[i] == 0x1b && buf[i+1] == 0x1b {
-				emit(i + 1)
 			} else if buf[i] == 0x1b && buf[i+1] != '\\' {
-				emit(i + 2)
+				if sc.vtState == vtSos {
+					if buf[i+1] == 0x1b {
+						emit(i + 1)
+					} else {
+						emit(i + 2)
+					}
+				} else {
+					emit(i)
+					sc.vtState = vtGround
+				}
 			} else if buf[i] == 0x1b {
 				emit(i + 2)
 				sc.vtState = vtGround
@@ -262,8 +269,12 @@ func (sc *scanner) scan(chunk []byte, onPt func([]byte), onMsg func(*Message), o
 				pos = next
 			}
 		case sc.vtStrings && bytes.IndexByte([]byte("P_^X"), buf[pos+1]) >= 0:
+			if buf[pos+1] == 'X' {
+				sc.vtState = vtSos
+			} else {
+				sc.vtState = vtStString
+			}
 			emit(pos + 2)
-			sc.vtState = vtStString
 		case sc.detectDa1 && buf[pos+1] == '[':
 			if m := reDA1.FindIndex(buf[pos:]); m != nil {
 				sc.detectDa1, pos = false, pos+m[1]
@@ -396,9 +407,11 @@ func (s *Session) Leave() string {
 	if !s.Ok() || s.Lease == "legacy" || s.Token == "" {
 		return ""
 	}
+	tok := s.Token
+	s.Token = ""
 	s.resetSync("legacy", false)
 	s.clearVPs()
-	out, _ := Encode("leave", "tok="+s.Token)
+	out, _ := Encode("leave", "tok="+tok)
 	return out
 }
 
@@ -442,6 +455,9 @@ func (s *Session) apply(m *Message) {
 	p := m.Params
 	switch m.Cmd {
 	case "cap":
+		if s.Supported != nil || s.Lease != "legacy" {
+			return
+		}
 		v, _ := strconv.ParseUint(p["v"], 10, 32)
 		rev, _ := strconv.ParseUint(p["rev"], 10, 32)
 		mf, err := strconv.ParseUint(p["max_frame"], 10, 32)

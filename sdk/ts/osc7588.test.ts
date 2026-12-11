@@ -22,9 +22,25 @@ test("probe sequence, supported cap + DA1, and post-probe DA1 passthrough", () =
   assert.equal(after.da1, false);
   assert.equal(after.passthroughText, "\x1b[?62;22c");
 
+  // Unsolicited cap while ACTIVE must NOT overwrite token or capabilities
+  s.feed(vectors.capSecurity.unsolicitedCapWhileActive);
+  assert.equal(s.token, vectors.probeSupported.expectedCapabilities.token);
+  assert.deepEqual(s.capabilities, vectors.probeSupported.expectedCapabilities);
+
   assert.equal(s.leave(), vectors.probeSupported.expectedLeaveSeq);
   assert.equal(s.lease, "legacy");
+  assert.equal(s.token, null);
+  assert.equal(s.enter({ gen: 2n }), "");
   assert.equal(s.leave(), "");
+
+  // cap arriving after DA1 in the same chunk must be ignored
+  const sLate = new Session();
+  sLate.probe();
+  const rLate = sLate.feed(vectors.capSecurity.capAfterDa1SameChunk);
+  assert.equal(rLate.da1, true);
+  assert.equal(sLate.supported, false);
+  assert.equal(sLate.token, null);
+  assert.equal(sLate.capabilities, null);
 });
 
 test("legacy unsupported terminal falls back with zero OSC 7588 bytes", () => {

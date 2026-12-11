@@ -4,7 +4,7 @@ export const PROBE_SEQ = "\x1b]7588;?;v=0:rev=2\x1b\\\x1b[c", MAX_BODY_BYTES = 4
 const enc = new TextEncoder(), dec = new TextDecoder(), HDR = enc.encode("\x1b]7588;"), EMPTY = new Uint8Array(0);
 const RE_CMD = /^(\?|[a-z0-9_-]+)$/, RE_KEY = /^[a-z0-9_-]+$/, RE_VAL = /^[\x21-\x39\x3c-\x7e]+$/;
 const RE_VPID = /^[A-Za-z0-9._-]{6,32}$/, RE_TOK = /^[A-Za-z0-9_-]{8,32}$/, RE_UINT = /^(0|[1-9][0-9]*)$/;
-const U32_MAX = 4294967295n, U64_MAX = 18446744073709551615n, VT_GROUND = 0, VT_OTHER_OSC = 1, VT_ST_STRING = 2;
+const U32_MAX = 4294967295n, U64_MAX = 18446744073709551615n, VT_GROUND = 0, VT_OTHER_OSC = 1, VT_ST_STRING = 2, VT_SOS = 3;
 
 export type Lease = "legacy" | "active";
 export type Theme = "dark" | "light";
@@ -120,11 +120,18 @@ export class Scanner {
     const emit = (end: number) => { if (end > pos) onTok({ kind: "passthrough", data: buf.slice(pos, end) }); pos = end; };
 
     while (pos < len) {
+      if (this.vtState === VT_SOS) {
+        const i = buf.indexOf(0x1b, pos);
+        if (i === -1) { emit(len); break; }
+        if (i + 1 === len) { emit(i); break; }
+        if (buf[i + 1] === 0x5c) { emit(i + 2); this.vtState = VT_GROUND; continue; }
+        emit(buf[i + 1] === 0x1b ? i + 1 : i + 2); continue;
+      }
       if (this.vtState !== VT_GROUND) {
         const i = findCtrl(buf, pos, this.vtState === VT_OTHER_OSC);
         if (i === -1) { emit(len); break; }
         if (buf[i] === 0x1b && i + 1 === len) { emit(i); break; }
-        if (buf[i] === 0x1b && buf[i + 1] !== 0x5c) { emit(buf[i + 1] === 0x1b ? i + 1 : i + 2); continue; }
+        if (buf[i] === 0x1b && buf[i + 1] !== 0x5c) { emit(i); this.vtState = VT_GROUND; continue; }
         emit(buf[i] === 0x1b ? i + 2 : i + 1); this.vtState = VT_GROUND; continue;
       }
       if (this.drop) { let cont: boolean; [pos, cont] = this.scanOsc(buf, pos, onTok); if (!cont) break; continue; }
@@ -137,7 +144,7 @@ export class Scanner {
         if (len - pos < HDR.length) break;
         let cont: boolean; [pos, cont] = this.scanOsc(buf, pos, onTok); if (!cont) break; continue;
       }
-      if (this.vtStrings && (b1 === 0x50 || b1 === 0x5f || b1 === 0x5e || b1 === 0x58)) { emit(pos + 2); this.vtState = VT_ST_STRING; continue; }
+      if (this.vtStrings && (b1 === 0x50 || b1 === 0x5f || b1 === 0x5e || b1 === 0x58)) { emit(pos + 2); this.vtState = b1 === 0x58 ? VT_SOS : VT_ST_STRING; continue; }
       if (this.detectDa1 && b1 === 0x5b) {
         if (len - pos < 3) break;
         if (buf[pos + 2] === 0x3f) {
@@ -199,7 +206,7 @@ export class Session {
   private clearVps(): void { this.viewports.clear(); this.touchSeq.clear(); this.inputSource = "0"; }
 
   probe(): string {
-    this.supported = null; this.capabilities = null; this.token = null;
+    this.supported = null; this.capabilities = null; this.token = null; this.lease = "legacy"; this.inputSource = "0";
     this.synced = false; this.pendingGen = null; this.reconciling = false; this.announced.clear();
     this.scanner.detectDa1 = true;
     return PROBE_SEQ;
@@ -219,7 +226,7 @@ export class Session {
   leave(): string {
     if (this.supported !== true || this.lease === "legacy" || !this.token) return "";
     const tok = this.token;
-    this.lease = "legacy"; this.clearVps(); this.synced = false; this.pendingGen = null; this.reconciling = false; this.announced.clear();
+    this.lease = "legacy"; this.token = null; this.clearVps(); this.synced = false; this.pendingGen = null; this.reconciling = false; this.announced.clear();
     return encode("leave", { tok });
   }
 
@@ -254,6 +261,7 @@ export class Session {
   private apply(m: Message): void {
     const p = m.params;
     if (m.cmd === "cap") {
+      if (this.supported !== null || this.lease !== "legacy") return;
       const version = Number(p.v), revision = p.rev ? Number(p.rev) : 0;
       this.capabilities = { version, revision, token: p.tok, maxFrameBytes: p.max_frame ? Number(p.max_frame) : DEFAULT_MAX_FRAME_BYTES, features: p.feat ? p.feat.split(",") : [] };
       this.supported = version === 0 && revision === 2;

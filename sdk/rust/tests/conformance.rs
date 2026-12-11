@@ -121,9 +121,26 @@ fn conformance_probe_and_fallback() {
     assert!(!after.da1);
     assert_eq!(after.passthrough, b"\x1b[?62;22c");
 
+    // Unsolicited cap while ACTIVE must NOT overwrite token or capabilities
+    let cs = v.idx("capSecurity");
+    s.feed(cs.idx("unsolicitedCapWhileActive").as_str().as_bytes());
+    assert_eq!(s.token.as_deref(), Some(ec.idx("token").as_str()));
+    assert_eq!(s.capabilities.as_ref().unwrap().token, ec.idx("token").as_str());
+
     assert_eq!(s.leave(), ps.idx("expectedLeaveSeq").as_str());
     assert_eq!(s.lease, Lease::Legacy);
+    assert!(s.token.is_none());
+    assert_eq!(s.enter(Some(2)), "");
     assert_eq!(s.leave(), "");
+
+    // cap arriving after DA1 in the same chunk must be ignored
+    let mut s_late = Session::new();
+    s_late.probe();
+    let r_late = s_late.feed(cs.idx("capAfterDa1SameChunk").as_str().as_bytes());
+    assert!(r_late.da1);
+    assert_eq!(s_late.supported, Some(false));
+    assert!(s_late.token.is_none());
+    assert!(s_late.capabilities.is_none());
 
     let mut leg = Session::new();
     leg.probe();

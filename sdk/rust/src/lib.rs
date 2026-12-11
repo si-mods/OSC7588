@@ -107,7 +107,7 @@ pub fn wrap_frame(id: &str, payload: &[u8], dims: Option<(u16, u16)>) -> Result<
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum VtState { Ground, OtherOsc, StString }
+enum VtState { Ground, OtherOsc, StString, Sos }
 struct Scanner { buf: Vec<u8>, drop_osc: bool, vt_state: VtState, detect_da1: bool, vt_strings: bool }
 enum Tok<'a> { Pt(&'a [u8]), Msg(Message), Da1 }
 
@@ -143,14 +143,24 @@ impl Scanner {
         self.buf.extend_from_slice(chunk);
         let (len, mut pos) = (self.buf.len(), 0);
         while pos < len {
+            if self.vt_state == VtState::Sos {
+                let Some(rel) = self.buf[pos..].iter().position(|&b| b == 0x1b) else {
+                    on_tok(Tok::Pt(&self.buf[pos..len])); pos = len; break;
+                };
+                let i = pos + rel;
+                if i + 1 == len { if i > pos { on_tok(Tok::Pt(&self.buf[pos..i])); } pos = i; break; }
+                if self.buf[i + 1] == b'\\' { on_tok(Tok::Pt(&self.buf[pos..i + 2])); pos = i + 2; self.vt_state = VtState::Ground; continue; }
+                let end = if self.buf[i + 1] == 0x1b { i + 1 } else { i + 2 };
+                on_tok(Tok::Pt(&self.buf[pos..end])); pos = end; continue;
+            }
             if self.vt_state != VtState::Ground {
                 let Some(i) = find_ctrl(&self.buf, pos, self.vt_state == VtState::OtherOsc) else {
                     on_tok(Tok::Pt(&self.buf[pos..len])); pos = len; break;
                 };
                 if self.buf[i] == 0x1b && i + 1 == len { if i > pos { on_tok(Tok::Pt(&self.buf[pos..i])); } pos = i; break; }
                 if self.buf[i] == 0x1b && self.buf[i + 1] != b'\\' {
-                    let end = if self.buf[i + 1] == 0x1b { i + 1 } else { i + 2 };
-                    on_tok(Tok::Pt(&self.buf[pos..end])); pos = end; continue;
+                    if i > pos { on_tok(Tok::Pt(&self.buf[pos..i])); }
+                    pos = i; self.vt_state = VtState::Ground; continue;
                 }
                 let end = if self.buf[i] == 0x1b { i + 2 } else { i + 1 };
                 on_tok(Tok::Pt(&self.buf[pos..end])); pos = end; self.vt_state = VtState::Ground; continue;
@@ -177,7 +187,8 @@ impl Scanner {
                 if !cont { break; } else { continue; }
             }
             if self.vt_strings && matches!(b1, b'P' | b'_' | b'^' | b'X') {
-                on_tok(Tok::Pt(&self.buf[pos..pos + 2])); pos += 2; self.vt_state = VtState::StString; continue;
+                on_tok(Tok::Pt(&self.buf[pos..pos + 2])); pos += 2;
+                self.vt_state = if b1 == b'X' { VtState::Sos } else { VtState::StString }; continue;
             }
             if self.detect_da1 && b1 == b'[' {
                 if len - pos < 3 { break; }
@@ -251,7 +262,7 @@ impl Session {
     pub fn flush(&mut self) -> Vec<u8> { self.scanner.flush() }
 
     pub fn probe(&mut self) -> &'static str {
-        self.supported = None; self.capabilities = None; self.token = None;
+        self.supported = None; self.capabilities = None; self.token = None; self.lease = Lease::Legacy; self.input_source = "0".into();
         self.synced = false; self.pending_gen = None; self.reconciling = false; self.announced.clear();
         self.scanner.detect_da1 = true;
         PROBE_SEQ
@@ -270,7 +281,7 @@ impl Session {
     pub fn leave(&mut self) -> String {
         let Some(tok) = self.token.clone() else { return String::new(); };
         if !self.is_supported() || self.lease == Lease::Legacy { return String::new(); }
-        self.lease = Lease::Legacy; self.clear_vps(); self.synced = false;
+        self.lease = Lease::Legacy; self.token = None; self.clear_vps(); self.synced = false;
         self.pending_gen = None; self.reconciling = false; self.announced.clear();
         encode("leave", &[("tok", &tok)]).unwrap_or_default()
     }
@@ -290,14 +301,19 @@ impl Session {
     }
 
     pub fn feed(&mut self, chunk: &[u8]) -> FeedResult {
-        let (mut res, mut msgs) = (FeedResult::default(), Vec::new());
+        enum Ev { Da1, Msg(Message) }
+        let (mut res, mut evs) = (FeedResult::default(), Vec::new());
         self.scanner.scan(chunk, &mut |tok| match tok {
             Tok::Pt(b) => res.passthrough.extend_from_slice(b),
-            Tok::Da1 => res.da1 = true,
-            Tok::Msg(m) => msgs.push(m),
+            Tok::Da1 => evs.push(Ev::Da1),
+            Tok::Msg(m) => evs.push(Ev::Msg(m)),
         });
-        for m in msgs { self.apply(&m); res.messages.push(m); }
-        if res.da1 && self.supported.is_none() { self.supported = Some(false); }
+        for ev in evs {
+            match ev {
+                Ev::Da1 => { res.da1 = true; if self.supported.is_none() { self.supported = Some(false); } }
+                Ev::Msg(m) => { self.apply(&m); res.messages.push(m); }
+            }
+        }
         res
     }
 
@@ -305,6 +321,7 @@ impl Session {
         let p = &m.params;
         match m.cmd.as_str() {
             "cap" => {
+                if self.supported.is_some() || self.lease != Lease::Legacy { return; }
                 let (v, rev) = (p["v"].parse().unwrap_or(0), p.get("rev").and_then(|s| s.parse().ok()).unwrap_or(0));
                 let mf = p.get("max_frame").and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_MAX_FRAME_BYTES);
                 let feat = p.get("feat").map(|f| f.split(',').map(str::to_string).collect()).unwrap_or_default();

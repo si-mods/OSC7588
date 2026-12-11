@@ -106,7 +106,7 @@ DIGIT      = %x30-39
    - `px`: `<w>x<h>` where `w` and `h` are positive canonical `uint32` (`1..4294967295`) total viewport pixel dimensions (matching `DECSET 2048`, not cell pixels).
    - `vis`, `focus`, `img`, `redraw`: `"0"` or `"1"`.
    - `theme`: `"dark"` or `"light"`.
-5. **VT-state-aware stdout scanning**: Hosts scanning PTY stdout (and frame unwrappers) **MUST** use a VT-state-aware parser and recognize `OSC 7588`, `OSC 133;A`, `OSC 133;D`, `RIS` (`ESC c`), and `CSI ? 47/1047/1049 l` only in `GROUND` state — never inside DCS (`ESC P`), APC (`ESC _`), PM (`ESC ^`), SOS (`ESC X`), or other OSC strings. Hosts **MUST** strip all `OSC 7588` envelopes before feeding surface VTs or forwarding streams to clients.
+5. **VT-state-aware stdout scanning**: Hosts scanning PTY stdout (and frame unwrappers) **MUST** use a VT500-compatible parser and recognize `OSC 7588`, `OSC 133;A`, `OSC 133;D`, `RIS` (`ESC c`), and `CSI ? 47/1047/1049 l` only in `GROUND` state — never inside DCS (`ESC P`), APC (`ESC _`), PM (`ESC ^`), SOS (`ESC X`), or other OSC strings. Per Paul Williams' VT500 state machine, an unexpected `ESC` inside DCS, APC, PM, or other OSC strings exits that string back to `ESCAPE` (meaning an embedded `ESC ] 7588;` WILL be parsed as a control sequence — reinforcing the §8 requirement that applications sanitize `ESC ] 7588;` from untrusted content); only ECMA-48 `SOS` (`ESC X`) ignores control bytes (`CAN`, `SUB`, `BEL`) and non-`ST` `ESC` bytes until `ST` (`ESC \`). Hosts **MUST** strip all `OSC 7588` envelopes before feeding surface VTs or forwarding streams to clients.
 
 ## 5. Capability Negotiation
 
