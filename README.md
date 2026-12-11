@@ -145,7 +145,7 @@ if (mvs.supported) {
 ## Reference Implementations & Status
 
 - **Specification**: Draft `v=0` ([`SPEC.md`](SPEC.md)). Issues and PRs from terminal, multiplexer, and TUI maintainers are welcome before freezing `v=1`.
-- **Reference Host**: [GoRex](https://github.com/si-mods/gorex) (Session Server + Desktop, Remote Host, iOS, and Web clients).
+- **Reference Host**: [GoRex](https://gorex.uk/) (Session Server + Desktop, Remote Host, iOS, and Web clients).
 - **Reference Client**: `omp` (`pi-tui`) multi-viewport TUI prototype verified end-to-end against GoRex over real PTYs.
 
 ## License
