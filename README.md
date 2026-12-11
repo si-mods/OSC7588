@@ -2,7 +2,7 @@
 
 **Status:** Draft (`v=0`) — open for feedback from terminal emulator, multiplexer, and TUI maintainers before freezing `v=1`.
 
-> **Read the full specification:** [`SPEC.md`](SPEC.md)
+> **Read the full specification:** [`SPEC.md`](SPEC.md) · **Design & rationale essay:** [A Terminal Protocol for Multi-Viewport Sessions (OSC 7588)](https://blog.yibo.si/posts/multi-viewport-sessions-osc7588/)
 
 ## Live Example
 
