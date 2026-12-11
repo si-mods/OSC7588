@@ -1,15 +1,17 @@
 {
-  "probeSeq": "\u001b]7588;cap;q\u001b\\\u001b[c",
+  "probeSeq": "\u001b]7588;?;v=0:rev=2\u001b\\\u001b[c",
   "probeSupported": {
-    "input": "\u001b]7588;cap;r;v=0;max=16;max_frame=4194304;feat=vis,focus,px,touch,theme,img\u001b\\\u001b[?62;22c",
+    "input": "\u001b]7588;cap;v=0:rev=2:tok=9fA2kL7mQp3x:max_frame=4194304\u001b\\\u001b[?62;22c",
     "expectedSupported": true,
     "expectedCapabilities": {
       "version": 0,
-      "maxViewports": 16,
+      "revision": 2,
+      "token": "9fA2kL7mQp3x",
       "maxFrameBytes": 4194304,
-      "features": ["vis", "focus", "px", "touch", "theme", "img"]
+      "features": []
     },
-    "expectedEnterSeq": "\u001b]7588;mode;enter;alt=1;gen=1\u001b\\"
+    "expectedEnterSeq": "\u001b]7588;enter;tok=9fA2kL7mQp3x:v=0:rev=2:gen=1\u001b\\",
+    "expectedLeaveSeq": "\u001b]7588;leave;tok=9fA2kL7mQp3x\u001b\\"
   },
   "probeUnsupportedLegacy": {
     "input": "\u001b[?62;22c",
@@ -18,34 +20,39 @@
     "expectedFrameOutput": "\u001b[2Jlegacy"
   },
   "probeUnsupportedVersion": {
-    "input": "\u001b]7588;cap;r;v=1;max=16;max_frame=4194304\u001b\\\u001b[?62;22c",
+    "input": "\u001b]7588;cap;v=1:tok=9fA2kL7mQp3x\u001b\\\u001b[?62;22c",
+    "expectedSupported": false
+  },
+  "probeWrongDraftRev": {
+    "input": "\u001b]7588;cap;v=0:rev=1:tok=9fA2kL7mQp3x\u001b\\\u001b[?62;22c",
     "expectedSupported": false
   },
   "probeUnknownParamsAndFeatures": {
-    "input": "\u001b]7588;cap;r;v=0;max=8;max_frame=1048576;feat=vis,theme,future_feat;future_key=xyz\u001b\\\u001b[?62;22c",
+    "input": "\u001b]7588;cap;v=0:rev=2:tok=9fA2kL7mQp3x:feat=future_feat:future_key=xyz:constructor=1:__proto__=pollute\u001b\\\u001b[?62;22c",
     "expectedSupported": true,
     "expectedCapabilities": {
       "version": 0,
-      "maxViewports": 8,
-      "maxFrameBytes": 1048576,
-      "features": ["vis", "theme", "future_feat"]
+      "revision": 2,
+      "token": "9fA2kL7mQp3x",
+      "maxFrameBytes": 4194304,
+      "features": ["future_feat"]
     }
   },
   "viewportLifecycle": {
-    "probeInput": "\u001b]7588;cap;r;v=0;max=16;max_frame=4194304;feat=vis,focus,px,touch,theme,img\u001b\\\u001b[?62;22c",
+    "probeInput": "\u001b]7588;cap;v=0:rev=2:tok=9fA2kL7mQp3x\u001b\\\u001b[?62;22c",
     "events": [
-      "\u001b]7588;vp;add;id=k7m2x9;c=140;r=40;px=1120x640;vis=1;focus=1;touch=0;theme=dark;img=1\u001b\\",
-      "\u001b]7588;vp;add;id=p4q8n1;c=45;r=25;px=390x520;vis=1;focus=0;touch=1;theme=light;img=0\u001b\\",
-      "\u001b]7588;vp;sync;alt=1;gen=1\u001b\\",
-      "\u001b]7588;in;src;id=p4q8n1\u001b\\",
-      "\u001b]7588;vp;resize;id=p4q8n1;c=54;r=28;px=432x580\u001b\\",
-      "\u001b]7588;vp;state;id=p4q8n1;vis=0;theme=dark\u001b\\",
-      "\u001b]7588;vp;resize;id=unknown9;c=80;r=24\u001b\\",
-      "\u001b]7588;vp;state;id=unknown9;vis=0\u001b\\",
-      "\u001b]7588;vp;rm;id=unknown9\u001b\\"
+      "\u001b]7588;vp;id=k7m2x9:c=140:r=40:px=1120x640:vis=1:focus=1:theme=dark:img=1\u001b\\",
+      "\u001b]7588;vp;id=p4q8n1:c=45:r=25:px=390x520:vis=1:focus=0:theme=light:img=0\u001b\\",
+      "\u001b]7588;sync;gen=1\u001b\\",
+      "\u001b]7588;in;id=p4q8n1\u001b\\",
+      "\u001b]7588;vp;id=p4q8n1:c=54:r=28:px=432x580\u001b\\",
+      "\u001b]7588;vp;id=p4q8n1:vis=0:theme=dark\u001b\\",
+      "\u001b]7588;vp;id=newNoDim:vis=1:focus=1\u001b\\",
+      "\u001b]7588;rm;id=unknown9\u001b\\"
     ],
     "expectedViewportCount": 2,
-    "expectedActiveId": "p4q8n1",
+    "expectedInputSource": "0",
+    "expectedCanonicalId": "k7m2x9",
     "expectedMobile": {
       "id": "p4q8n1",
       "cols": 54,
@@ -53,80 +60,246 @@
       "px": "432x580",
       "vis": false,
       "focus": false,
-      "touch": true,
       "theme": "dark",
       "img": false
     },
-    "afterRemoveEvents": [
-      "\u001b]7588;vp;rm;id=p4q8n1\u001b\\"
+    "orderingEvents": [
+      "\u001b]7588;vp;id=k7m2x9:focus=0\u001b\\",
+      "\u001b]7588;vp;id=a0first:c=80:r=24:vis=1:focus=0\u001b\\"
     ],
-    "expectedAfterRemoveCount": 1,
-    "expectedAfterRemoveActiveId": "k7m2x9"
+    "expectedAfterAddOrderCanonicalId": "a0first",
+    "touchUpdateEvent": "\u001b]7588;vp;id=k7m2x9:theme=light\u001b\\",
+    "expectedAfterTouchCanonicalId": "k7m2x9",
+    "focusTransferEvent": "\u001b]7588;vp;id=p4q8n1:vis=1:focus=1\u001b\\",
+    "expectedAfterFocusCanonicalId": "p4q8n1",
+    "removeEvents": [
+      "\u001b]7588;rm;id=p4q8n1\u001b\\"
+    ],
+    "expectedAfterRemoveCount": 2,
+    "expectedAfterRemoveCanonicalId": "k7m2x9",
+    "clearAllEvent": "\u001b]7588;rm\u001b\\"
+  },
+  "pipelinedEnterSync": {
+    "probeInput": "\u001b]7588;cap;v=0:rev=2:tok=9fA2kL7mQp3x\u001b\\\u001b[?62;22c",
+    "initialEvents": [
+      "\u001b]7588;vp;id=k7m2x9:c=140:r=40:vis=1:focus=1\u001b\\",
+      "\u001b]7588;vp;id=p4q8n1:c=45:r=25:vis=1:focus=0\u001b\\",
+      "\u001b]7588;sync;gen=1\u001b\\"
+    ],
+    "reenterGen": "18446744073709551615",
+    "staleGen": "18446744073709551614",
+    "staleEvents": [
+      "\u001b]7588;vp;id=p4q8n1:c=45:r=25\u001b\\",
+      "\u001b]7588;sync;gen=18446744073709551614\u001b\\"
+    ],
+    "freshEvents": [
+      "\u001b]7588;vp;id=k7m2x9:c=140:r=40\u001b\\",
+      "\u001b]7588;sync;gen=18446744073709551615\u001b\\"
+    ],
+    "expectedSurvivingIds": ["k7m2x9"]
   },
   "frameWrapping": {
     "id": "k7m2x9",
-    "seq": 7,
-    "full": true,
+    "cols": 140,
+    "rows": 40,
     "payload": "\u001b[?1000h\u001b[2Jhello world",
-    "expectedWire": "\u001b]7588;f;begin;id=k7m2x9;seq=7;full=1\u001b\\\u001b[?1000h\u001b[2Jhello world\u001b]7588;f;end;id=k7m2x9;seq=7\u001b\\",
+    "expectedWire": "\u001b]7588;begin;id=k7m2x9:c=140:r=40\u001b\\\u001b[?1000h\u001b[2Jhello world\u001b]7588;end\u001b\\",
+    "validFrames": [
+      {
+        "name": "minimal-no-dims",
+        "wire": "\u001b]7588;begin;id=k7m2x9\u001b\\plain\u001b]7588;end\u001b\\",
+        "expectedId": "k7m2x9",
+        "expectedPayload": "plain"
+      },
+      {
+        "name": "end-with-matching-id",
+        "wire": "\u001b]7588;begin;id=k7m2x9:c=80:r=24\u001b\\ok\u001b]7588;end;id=k7m2x9\u001b\\",
+        "expectedId": "k7m2x9",
+        "expectedCols": 80,
+        "expectedRows": 24,
+        "expectedPayload": "ok"
+      },
+      {
+        "name": "preserves-da1-in-payload",
+        "wire": "\u001b]7588;begin;id=k7m2x9\u001b\\a\u001b[?62;22cb\u001b]7588;end\u001b\\",
+        "expectedId": "k7m2x9",
+        "expectedPayload": "a\u001b[?62;22cb"
+      },
+      {
+        "name": "ignores-osc7588-inside-dcs",
+        "wire": "\u001b]7588;begin;id=k7m2x9\u001b\\\u001bPdcs\u001b]7588;end\u001b\\after\u001b]7588;end\u001b\\",
+        "expectedId": "k7m2x9",
+        "expectedPayload": "\u001bPdcs\u001b]7588;end\u001b\\after"
+      },
+      {
+        "name": "ignores-osc7588-inside-apc",
+        "wire": "\u001b]7588;begin;id=k7m2x9\u001b\\\u001b_Ga=T;\u001b]7588;end\u001b\\ok\u001b]7588;end\u001b\\",
+        "expectedId": "k7m2x9",
+        "expectedPayload": "\u001b_Ga=T;\u001b]7588;end\u001b\\ok"
+      },
+      {
+        "name": "ignores-osc7588-inside-other-osc",
+        "wire": "\u001b]7588;begin;id=k7m2x9\u001b\\\u001b]0;title\u001b]7588;end\u0007ok\u001b]7588;end\u001b\\",
+        "expectedId": "k7m2x9",
+        "expectedPayload": "\u001b]0;title\u001b]7588;end\u0007ok"
+      }
+    ],
     "invalidFrames": [
-      "\u001b]7588;f;begin;id=k7m2x9;seq=1\u001b\\payload\u001b]7588;f;end;id=p4q8n1;seq=1\u001b\\",
-      "\u001b]7588;f;begin;id=k7m2x9;seq=1\u001b\\payload\u001b]7588;f;end;id=k7m2x9;seq=2\u001b\\",
-      "\u001b]7588;f;end;id=k7m2x9;seq=1\u001b\\",
-      "\u001b]7588;f;begin;id=k7m2x9;seq=1\u001b\\unclosed"
+      "\u001b]7588;begin;id=k7m2x9\u001b\\payload\u001b]7588;end;id=p4q8n1\u001b\\",
+      "\u001b]7588;end\u001b\\",
+      "\u001b]7588;begin;id=k7m2x9\u001b\\unclosed",
+      "\u001b]7588;begin;id=k7m2x9\u001b\\payload\u001b]7588;end\u001b\\trailing",
+      "\u001b]7588;begin;id=k7m2x9\u001b\\payload\u001b]7588;end\u001b\\\u001b",
+      "\u001b]7588;begin;id=k7m2x9\u001b\\a\u001b]7588;begin;id=p4q8n1\u001b\\b\u001b]7588;end\u001b\\",
+      "\u001b]7588;begin;id=0\u001b\\discarded\u001b]7588;end\u001b\\"
     ]
   },
   "chunkedStream": {
-    "stream": "a\u001b[A\u001b]7588;in;src;id=p4q8n1\u001b\\\u001b[<64;20;12M\u001b]7588;vp;redraw;id=p4q8n1\u001b\\hello",
-    "expectedPassthrough": "a\u001b[A\u001b[<64;20;12Mhello",
+    "stream": "ÜÝa\u001b[A\u001b]7588;in;id=p4q8n1\u001b\\\u001b[<64;20;12M\u001b]7588;vp;id=p4q8n1:redraw=1\u0007hello",
+    "expectedPassthrough": "ÜÝa\u001b[A\u001b[<64;20;12Mhello",
     "expectedMessages": [
-      { "group": "in", "verb": "src", "id": "p4q8n1" },
-      { "group": "vp", "verb": "redraw", "id": "p4q8n1" }
+      { "cmd": "in", "id": "p4q8n1" },
+      { "cmd": "vp", "id": "p4q8n1" }
     ]
   },
+  "validMessages": [
+    { "name": "probe-csv", "input": "\u001b]7588;?;v=1,2\u001b\\", "expectedCmd": "?" },
+    { "name": "begin-id-zero-valid-parse", "input": "\u001b]7588;begin;id=0\u001b\\", "expectedCmd": "begin", "expectedId": "0" },
+    { "name": "in-id-zero-bel-terminated", "input": "\u001b]7588;in;id=0\u0007", "expectedCmd": "in", "expectedId": "0" },
+    { "name": "end-zero-arg", "input": "\u001b]7588;end\u001b\\", "expectedCmd": "end" },
+    { "name": "rm-zero-arg", "input": "\u001b]7588;rm\u001b\\", "expectedCmd": "rm" },
+    { "name": "sync-zero-arg", "input": "\u001b]7588;sync\u001b\\", "expectedCmd": "sync" },
+    { "name": "vp-max-grid-4096", "input": "\u001b]7588;vp;id=k7m2x9:c=4096:r=4096\u001b\\", "expectedCmd": "vp", "expectedId": "k7m2x9" },
+    { "name": "unknown-cmd-proto-keys", "input": "\u001b]7588;future;constructor=1:__proto__=ok\u001b\\", "expectedCmd": "future" }
+  ],
   "malformedIgnored": [
     {
-      "name": "bel-terminated-rejected",
-      "input": "\u001b]7588;cap;r;v=0;max=16;max_frame=4096\u0007after",
-      "expectedPassthrough": "after",
-      "expectedMessageCount": 0
-    },
-    {
       "name": "duplicate-key-rejected",
-      "input": "\u001b]7588;vp;add;id=k7m2x9;c=80;c=90;r=24\u001b\\ok",
+      "input": "\u001b]7588;vp;id=k7m2x9:c=80:c=90:r=24\u001b\\ok",
       "expectedPassthrough": "ok",
       "expectedMessageCount": 0
     },
     {
       "name": "missing-eq-rejected",
-      "input": "\u001b]7588;vp;add;id=k7m2x9;badparam;c=80;r=24\u001b\\ok",
+      "input": "\u001b]7588;vp;id=k7m2x9:badparam:c=80:r=24\u001b\\ok",
       "expectedPassthrough": "ok",
       "expectedMessageCount": 0
     },
     {
-      "name": "out-of-range-cols-rejected",
-      "input": "\u001b]7588;vp;add;id=k7m2x9;c=1001;r=24\u001b\\ok",
+      "name": "empty-kv-after-semicolon-rejected",
+      "input": "\u001b]7588;end;\u001b\\ok",
+      "expectedPassthrough": "ok",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "old-semicolon-param-sep-rejected",
+      "input": "\u001b]7588;vp;id=k7m2x9;c=80;r=24\u001b\\ok",
+      "expectedPassthrough": "ok",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "out-of-range-cols-4097-rejected",
+      "input": "\u001b]7588;vp;id=k7m2x9:c=4097:r=24\u001b\\ok",
+      "expectedPassthrough": "ok",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "unpaired-c-on-vp-rejected",
+      "input": "\u001b]7588;vp;id=k7m2x9:c=80\u001b\\ok",
+      "expectedPassthrough": "ok",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "unpaired-r-on-begin-rejected",
+      "input": "\u001b]7588;begin;id=k7m2x9:r=24\u001b\\ok",
+      "expectedPassthrough": "ok",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "leading-zero-c-rejected",
+      "input": "\u001b]7588;vp;id=k7m2x9:c=080:r=24\u001b\\ok",
+      "expectedPassthrough": "ok",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "leading-zero-v-rejected",
+      "input": "\u001b]7588;cap;v=00:rev=2:tok=9fA2kL7mQp3x\u001b\\ok",
+      "expectedPassthrough": "ok",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "leading-zero-gen-rejected",
+      "input": "\u001b]7588;sync;gen=01\u001b\\ok",
       "expectedPassthrough": "ok",
       "expectedMessageCount": 0
     },
     {
       "name": "reserved-id-zero-vp-rejected",
-      "input": "\u001b]7588;vp;add;id=0;c=80;r=24\u001b\\ok",
+      "input": "\u001b]7588;vp;id=0:c=80:r=24\u001b\\ok",
+      "expectedPassthrough": "ok",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "reserved-id-zero-rm-rejected",
+      "input": "\u001b]7588;rm;id=0\u001b\\ok",
+      "expectedPassthrough": "ok",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "reserved-id-zero-end-rejected",
+      "input": "\u001b]7588;end;id=0\u001b\\ok",
+      "expectedPassthrough": "ok",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "global-known-key-on-rm-rejected",
+      "input": "\u001b]7588;rm;c=9999\u001b\\ok",
+      "expectedPassthrough": "ok",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "global-known-key-on-unknown-cmd-rejected",
+      "input": "\u001b]7588;future;c=080\u001b\\ok",
+      "expectedPassthrough": "ok",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "cap-v0-missing-rev-rejected",
+      "input": "\u001b]7588;cap;v=0:tok=9fA2kL7mQp3x\u001b\\ok",
+      "expectedPassthrough": "ok",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "utf8-0x9c-0x9d-does-not-abort-osc",
+      "input": "\u001b]7588;vp;id=k7m2x9:x=ÜÝleaked\u001b\\ok",
       "expectedPassthrough": "ok",
       "expectedMessageCount": 0
     },
     {
       "name": "unexpected-esc-aborts-incomplete-osc-keeps-da1",
-      "input": "\u001b]7588;cap;r;v=0\u001b[?62;22c",
+      "input": "\u001b]7588;cap;v=0\u001b[?62;22c",
       "expectedPassthrough": "",
       "expectedMessageCount": 0,
       "expectedDa1": true
     },
     {
       "name": "can-abort-keeps-trailing-input",
-      "input": "\u001b]7588;vp;add;id=k7m2x9\u0018keep",
+      "input": "\u001b]7588;vp;id=k7m2x9\u0018keep",
       "expectedPassthrough": "keep",
       "expectedMessageCount": 0
+    },
+    {
+      "name": "sub-abort-keeps-trailing-input",
+      "input": "\u001b]7588;vp;id=k7m2x9\u001akeep",
+      "expectedPassthrough": "keep",
+      "expectedMessageCount": 0
+    },
+    {
+      "name": "csi-c-without-question-not-da1",
+      "input": "\u001b[c",
+      "expectedPassthrough": "\u001b[c",
+      "expectedMessageCount": 0,
+      "expectedDa1": false
     }
   ]
 }
