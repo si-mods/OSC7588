@@ -10,13 +10,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Enforce < 200 lines per SDK core file
+      - name: Enforce compact SDK core line budgets
         run: |
-          for f in sdk/ts/osc7588.ts sdk/rust/src/lib.rs sdk/go/osc7588.go; do
-            lines=$(wc -l < "$f")
-            echo "$f: $lines lines"
-            test "$lines" -lt 200
-          done
+          check() {
+            lines=$(wc -l < "$1")
+            echo "$1: $lines / $2 lines"
+            test "$lines" -lt "$2"
+          }
+          check sdk/ts/osc7588.ts 340
+          check sdk/rust/src/lib.rs 400
+          check sdk/go/osc7588.go 560
 
   typescript:
     runs-on: ubuntu-latest

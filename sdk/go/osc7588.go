@@ -4,237 +4,148 @@ package osc7588
 import (
 	"bytes"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 )
 
 const (
-	ProbeSeq             = "\x1b]7588;?;v=0:rev=2\x1b\\\x1b[c"
-	MaxBodyBytes         = 4096
-	DefaultMaxFrameBytes = 4194304
+	ProbeSeq                         = "\x1b]7588;?;v=0:rev=2\x1b\\\x1b[c"
+	MaxBodyBytes                     = 4096
+	DefaultMaxFrameBytes             = 4194304
+	vtGround, vtOtherOsc, vtStString = 0, 1, 2
 )
 
-var hdr = []byte("\x1b]7588;")
+var (
+	hdr       = []byte("\x1b]7588;")
+	vtTerms   = [3]string{"", "\x07\x18\x1a\x1b", "\x18\x1a\x1b"}
+	reCmd     = regexp.MustCompile(`^(\?|[a-z0-9_-]+)$`)
+	reKey     = regexp.MustCompile(`^[a-z0-9_-]+$`)
+	reVal     = regexp.MustCompile(`^[\x21-\x39\x3c-\x7e]+$`)
+	reVP      = regexp.MustCompile(`^[A-Za-z0-9._-]{6,32}$`)
+	reUint    = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
+	reBit     = regexp.MustCompile(`^[01]$`)
+	reDA1     = regexp.MustCompile(`^\x1b\[\?[0-9;]{0,60}c`)
+	reDA1Part = regexp.MustCompile(`^\x1b\[(\?[0-9;]{0,60})?$`)
+	paramRe   = map[string]*regexp.Regexp{
+		"tok": regexp.MustCompile(`^[A-Za-z0-9_-]{8,32}$`), "feat": regexp.MustCompile(`^[a-z0-9_-]+(,[a-z0-9_-]+)*$`),
+		"vis": reBit, "focus": reBit, "img": reBit, "redraw": reBit, "theme": regexp.MustCompile(`^(dark|light)$`),
+	}
+	reqKeys = map[string]string{"cap": "v,tok", "enter": "tok", "leave": "tok", "vp": "id", "begin": "id", "in": "id"}
+)
 
 type Message struct {
 	Cmd    string
 	Params map[string]string
 }
-
 type Capabilities struct {
-	Version       uint32
-	Revision      uint32
-	Token         string
-	MaxFrameBytes uint32
-	Features      []string
+	Version, Revision uint32
+	Token             string
+	MaxFrameBytes     uint32
+	Features          []string
 }
-
 type Viewport struct {
-	ID, Px, Theme string
-	Cols, Rows    int
-	Vis, Focus    bool
-	Img           bool
+	ID, Px, Theme   string
+	Cols, Rows      int
+	Vis, Focus, Img bool
 }
-
 type Frame struct {
 	ID, Payload string
 	Cols, Rows  int
 }
 
-func isKey(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
-			return false
-		}
-	}
-	return true
-}
-
-func isCmd(s string) bool { return s == "?" || isKey(s) }
-
-func isVal(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= 0x21 && c <= 0x39) || (c >= 0x3c && c <= 0x7e)) {
-			return false
-		}
-	}
-	return true
-}
-
-func isAlphaNum(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-}
-
-func isVP(s string) bool {
-	if len(s) < 6 || len(s) > 32 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !isAlphaNum(c) && c != '.' && c != '_' && c != '-' {
-			return false
-		}
-	}
-	return true
-}
-
-func isTok(s string) bool {
-	if len(s) < 8 || len(s) > 32 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !isAlphaNum(c) && c != '_' && c != '-' {
-			return false
-		}
-	}
-	return true
-}
-
-func parseUint(s string, lo, hi uint64) (uint64, bool) {
-	if len(s) == 0 || (len(s) > 1 && s[0] == '0') {
-		return 0, false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return 0, false
-		}
-	}
+func uintIn(s string, lo, hi uint64) bool {
 	v, err := strconv.ParseUint(s, 10, 64)
-	return v, err == nil && v >= lo && v <= hi
+	return err == nil && reUint.MatchString(s) && v >= lo && v <= hi
+}
+
+func splitUints(s, sep string, minN, maxN int, lo, hi uint64) bool {
+	parts := strings.Split(s, sep)
+	for _, p := range parts {
+		if !uintIn(p, lo, hi) {
+			return false
+		}
+	}
+	return len(parts) >= minN && len(parts) <= maxN
 }
 
 func validParam(cmd, k, v string) bool {
-	const u32Max = 1<<32 - 1
-	const u64Max = ^uint64(0)
+	const u32Max, u64Max = uint64(1<<32 - 1), ^uint64(0)
+	if re := paramRe[k]; re != nil {
+		return re.MatchString(v)
+	}
 	switch k {
 	case "v":
-		if cmd == "?" {
-			parts := strings.Split(v, ",")
-			if len(parts) < 1 || len(parts) > 8 {
-				return false
-			}
-			for _, p := range parts {
-				if _, ok := parseUint(p, 0, u32Max); !ok {
-					return false
-				}
-			}
-			return true
-		}
-		_, ok := parseUint(v, 0, u32Max)
-		return ok
+		return (cmd == "?" && splitUints(v, ",", 1, 8, 0, u32Max)) || (cmd != "?" && uintIn(v, 0, u32Max))
 	case "rev":
-		_, ok := parseUint(v, 0, u32Max)
-		return ok
-	case "tok":
-		return isTok(v)
+		return uintIn(v, 0, u32Max)
 	case "max_frame":
-		_, ok := parseUint(v, 1, u32Max)
-		return ok
-	case "feat":
-		for _, t := range strings.Split(v, ",") {
-			if !isKey(t) {
-				return false
-			}
-		}
-		return true
+		return uintIn(v, 1, u32Max)
 	case "gen":
-		_, ok := parseUint(v, 0, u64Max)
-		return ok
+		return uintIn(v, 0, u64Max)
 	case "id":
-		return ((cmd == "in" || cmd == "begin") && v == "0") || isVP(v)
+		return ((cmd == "in" || cmd == "begin") && v == "0") || reVP.MatchString(v)
 	case "c", "r":
-		_, ok := parseUint(v, 1, 4096)
-		return ok
+		return uintIn(v, 1, 4096)
 	case "px":
-		w, h, ok := strings.Cut(v, "x")
-		if !ok {
-			return false
-		}
-		_, okW := parseUint(w, 1, u32Max)
-		_, okH := parseUint(h, 1, u32Max)
-		return okW && okH
-	case "vis", "focus", "img", "redraw":
-		return v == "0" || v == "1"
-	case "theme":
-		return v == "dark" || v == "light"
-	default:
-		return true
+		return splitUints(v, "x", 2, 2, 1, u32Max)
 	}
+	return true
 }
 
-func validCmdParams(cmd string, p map[string]string) bool {
-	has := func(k string) bool { _, ok := p[k]; return ok }
-	switch cmd {
-	case "cap":
-		return has("v") && has("tok") && (p["v"] != "0" || has("rev"))
-	case "enter", "leave":
-		return has("tok")
-	case "vp", "begin":
-		return has("id") && (has("c") == has("r"))
-	case "in":
-		return has("id")
-	default:
-		return true
+func ParseBody(raw []byte) *Message {
+	if len(raw) == 0 || len(raw) > MaxBodyBytes {
+		return nil
 	}
+	cmd, rest, hasSemi := strings.Cut(string(raw), ";")
+	if !reCmd.MatchString(cmd) || (hasSemi && rest == "") {
+		return nil
+	}
+	p := map[string]string{}
+	if hasSemi {
+		for _, item := range strings.Split(rest, ":") {
+			k, v, ok := strings.Cut(item, "=")
+			if !ok || !reKey.MatchString(k) || !reVal.MatchString(v) || p[k] != "" || !validParam(cmd, k, v) {
+				return nil
+			}
+			p[k] = v
+		}
+	}
+	for _, k := range strings.Split(reqKeys[cmd], ",") {
+		if k != "" && p[k] == "" {
+			return nil
+		}
+	}
+	if (cmd == "cap" && p["v"] == "0" && p["rev"] == "") || ((cmd == "vp" || cmd == "begin") && (p["c"] != "") != (p["r"] != "")) {
+		return nil
+	}
+	return &Message{Cmd: cmd, Params: p}
 }
 
 func Encode(cmd string, pairs ...string) (string, error) {
-	if !isCmd(cmd) {
-		return "", errors.New("osc7588: invalid command")
-	}
-	checked := make(map[string]string, len(pairs))
 	var b strings.Builder
 	b.WriteString(cmd)
-	first := true
+	sep := byte(';')
 	for _, kv := range pairs {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok {
-			return "", errors.New("osc7588: parameter missing '='")
-		}
-		if v == "" {
-			continue
-		}
-		if !isKey(k) || !isVal(v) || checked[k] != "" || !validParam(cmd, k, v) {
+		if !ok || (v != "" && (!reKey.MatchString(k) || !reVal.MatchString(v))) {
 			return "", errors.New("osc7588: invalid parameter")
 		}
-		checked[k] = v
-		if first {
-			b.WriteByte(';')
-			first = false
-		} else {
-			b.WriteByte(':')
+		if v != "" {
+			b.WriteByte(sep)
+			sep = ':'
+			b.WriteString(k + "=" + v)
 		}
-		b.WriteString(k)
-		b.WriteByte('=')
-		b.WriteString(v)
 	}
-	if !validCmdParams(cmd, checked) {
-		return "", errors.New("osc7588: invalid command parameters")
-	}
-	if b.Len() > MaxBodyBytes {
-		return "", errors.New("osc7588: control body exceeds 4096 bytes")
+	if ParseBody([]byte(b.String())) == nil {
+		return "", errors.New("osc7588: invalid message")
 	}
 	return "\x1b]7588;" + b.String() + "\x1b\\", nil
 }
 
 func WrapFrame(id string, payload []byte, cols, rows int) ([]byte, error) {
-	if !isVP(id) {
-		return nil, errors.New("osc7588: invalid viewport id")
-	}
-	if (cols == 0) != (rows == 0) {
-		return nil, errors.New("osc7588: cols and rows must be paired")
-	}
-	if bytes.Contains(payload, hdr) {
-		return nil, errors.New("osc7588: frame payload contains OSC 7588 introducer")
+	if !reVP.MatchString(id) || (cols == 0) != (rows == 0) || bytes.Contains(payload, hdr) {
+		return nil, errors.New("osc7588: invalid frame parameters or payload")
 	}
 	pairs := []string{"id=" + id}
 	if cols != 0 {
@@ -245,288 +156,164 @@ func WrapFrame(id string, payload []byte, cols, rows int) ([]byte, error) {
 		return nil, err
 	}
 	end, _ := Encode("end")
-	out := make([]byte, 0, len(begin)+len(payload)+len(end))
-	out = append(out, begin...)
-	out = append(out, payload...)
-	out = append(out, end...)
-	return out, nil
+	return append(append(append(make([]byte, 0, len(begin)+len(payload)+len(end)), begin...), payload...), end...), nil
 }
-
-func ParseBody(raw []byte) *Message {
-	if len(raw) == 0 || len(raw) > MaxBodyBytes {
-		return nil
-	}
-	for _, c := range raw {
-		if c < 0x21 || c > 0x7e {
-			return nil
-		}
-	}
-	s := string(raw)
-	cmd, rest, hasSemi := strings.Cut(s, ";")
-	if !isCmd(cmd) || (hasSemi && rest == "") {
-		return nil
-	}
-	params := map[string]string{}
-	if hasSemi {
-		for _, item := range strings.Split(rest, ":") {
-			k, v, ok := strings.Cut(item, "=")
-			if !ok || !isKey(k) || !isVal(v) || params[k] != "" || !validParam(cmd, k, v) {
-				return nil
-			}
-			params[k] = v
-		}
-	}
-	if !validCmdParams(cmd, params) {
-		return nil
-	}
-	return &Message{Cmd: cmd, Params: params}
-}
-
-const (
-	vtGround = iota
-	vtOtherOsc
-	vtStString
-)
 
 type scanner struct {
-	buf       []byte
-	drop      bool
-	vtState   int
-	detectDa1 bool
-	vtStrings bool
+	buf                        []byte
+	vtState                    int
+	drop, detectDa1, vtStrings bool
+}
+
+func (sc *scanner) scanOsc(buf []byte, pos int, onMsg func(*Message)) (int, bool) {
+	start := pos
+	if !sc.drop {
+		start += len(hdr)
+	}
+	rel := bytes.IndexAny(buf[start:], "\x07\x18\x1a\x1b")
+	if rel < 0 {
+		if sc.drop || len(buf)-start > MaxBodyBytes {
+			sc.drop = true
+			return len(buf), false
+		}
+		return pos, false
+	}
+	i := start + rel
+	if buf[i] == 0x1b && i+1 == len(buf) {
+		if sc.drop || rel > MaxBodyBytes {
+			sc.drop = true
+			return i, false
+		}
+		return pos, false
+	}
+	isSt := buf[i] == 0x1b && buf[i+1] == '\\'
+	if !sc.drop && (buf[i] == 0x07 || isSt) && rel <= MaxBodyBytes {
+		if m := ParseBody(buf[start:i]); m != nil {
+			onMsg(m)
+		}
+	}
+	sc.drop = false
+	switch {
+	case isSt:
+		return i + 2, true
+	case buf[i] == 0x1b:
+		return i, true
+	default:
+		return i + 1, true
+	}
 }
 
 func (sc *scanner) scan(chunk []byte, onPt func([]byte), onMsg func(*Message), onDA1 func()) {
 	sc.buf = append(sc.buf, chunk...)
 	buf, n, pos := sc.buf, len(sc.buf), 0
-	for pos < n {
-		if sc.vtState != vtGround {
-			i := pos
-			for ; i < n; i++ {
-				c := buf[i]
-				if c == 0x18 || c == 0x1a || c == 0x1b || (sc.vtState == vtOtherOsc && c == 0x07) {
-					break
-				}
-			}
-			if i == n {
-				onPt(buf[pos:n])
-				pos = n
-				break
-			}
-			if buf[i] == 0x1b {
-				if i+1 == n {
-					if i > pos {
-						onPt(buf[pos:i])
-					}
-					pos = i
-					break
-				}
-				if buf[i+1] == '\\' {
-					onPt(buf[pos : i+2])
-					pos = i + 2
-					sc.vtState = vtGround
-					continue
-				}
-				end := i + 2
-				if buf[i+1] == 0x1b {
-					end = i + 1
-				}
-				onPt(buf[pos:end])
-				pos = end
-				continue
-			}
-			onPt(buf[pos : i+1])
-			pos = i + 1
-			sc.vtState = vtGround
-			continue
-		}
-		if sc.drop {
-			i := pos
-			for ; i < n; i++ {
-				c := buf[i]
-				if c == 0x07 || c == 0x18 || c == 0x1a || c == 0x1b {
-					break
-				}
-			}
-			if i == n {
-				pos = n
-				break
-			}
-			if buf[i] == 0x1b {
-				if i+1 == n {
-					pos = i
-					break
-				}
-				if buf[i+1] == '\\' {
-					pos = i + 2
-				} else {
-					pos = i
-				}
-				sc.drop = false
-				continue
-			}
-			pos = i + 1
-			sc.drop = false
-			continue
-		}
-		if buf[pos] != 0x1b {
-			rel := bytes.IndexByte(buf[pos:], 0x1b)
-			end := n
-			if rel >= 0 {
-				end = pos + rel
-			}
+	emit := func(end int) {
+		if end > pos {
 			onPt(buf[pos:end])
-			pos = end
-			continue
 		}
-		if n-pos < 2 {
-			break
-		}
-		b1 := buf[pos+1]
-		if b1 == ']' {
-			avail := n - pos
-			lim := avail
-			if lim > len(hdr) {
-				lim = len(hdr)
+		pos = end
+	}
+	for pos < n {
+		switch {
+		case sc.vtState != vtGround:
+			if rel := bytes.IndexAny(buf[pos:], vtTerms[sc.vtState]); rel < 0 {
+				emit(n)
+				goto done
+			} else if i := pos + rel; buf[i] == 0x1b && i+1 == n {
+				emit(i)
+				goto done
+			} else if buf[i] == 0x1b && buf[i+1] == 0x1b {
+				emit(i + 1)
+			} else if buf[i] == 0x1b && buf[i+1] != '\\' {
+				emit(i + 2)
+			} else if buf[i] == 0x1b {
+				emit(i + 2)
+				sc.vtState = vtGround
+			} else {
+				emit(i + 1)
+				sc.vtState = vtGround
 			}
-			if !bytes.Equal(buf[pos:pos+lim], hdr[:lim]) {
-				onPt(buf[pos : pos+2])
-				pos += 2
+		case sc.drop:
+			if next, cont := sc.scanOsc(buf, pos, onMsg); !cont {
+				pos = next
+				goto done
+			} else {
+				pos = next
+			}
+		case buf[pos] != 0x1b:
+			if rel := bytes.IndexByte(buf[pos:], 0x1b); rel >= 0 {
+				emit(pos + rel)
+			} else {
+				emit(n)
+			}
+		case n-pos < 2:
+			goto done
+		case buf[pos+1] == ']':
+			if lim := min(n-pos, len(hdr)); !bytes.Equal(buf[pos:pos+lim], hdr[:lim]) {
+				emit(pos + 2)
 				if sc.vtStrings {
 					sc.vtState = vtOtherOsc
 				}
-				continue
-			}
-			if avail < len(hdr) {
-				break
-			}
-			bodyStart := pos + len(hdr)
-			i := bodyStart
-			for ; i < n; i++ {
-				c := buf[i]
-				if c == 0x07 || c == 0x18 || c == 0x1a || c == 0x1b {
-					break
-				}
-			}
-			if i == n {
-				if n-bodyStart > MaxBodyBytes {
-					sc.drop = true
-					pos = n
-				}
-				break
-			}
-			bodyLen := i - bodyStart
-			if buf[i] == 0x1b && i+1 == n {
-				if bodyLen > MaxBodyBytes {
-					sc.drop = true
-					pos = i
-				}
-				break
-			}
-			isBel := buf[i] == 0x07
-			isSt := buf[i] == 0x1b && buf[i+1] == '\\'
-			if (isBel || isSt) && bodyLen <= MaxBodyBytes {
-				if m := ParseBody(buf[bodyStart:i]); m != nil {
-					onMsg(m)
-				}
-			}
-			if isSt {
-				pos = i + 2
-			} else if buf[i] == 0x1b {
-				pos = i
+			} else if n-pos < len(hdr) {
+				goto done
+			} else if next, cont := sc.scanOsc(buf, pos, onMsg); !cont {
+				pos = next
+				goto done
 			} else {
-				pos = i + 1
+				pos = next
 			}
-			continue
-		}
-		if sc.vtStrings && (b1 == 'P' || b1 == '_' || b1 == '^' || b1 == 'X') {
-			onPt(buf[pos : pos+2])
-			pos += 2
+		case sc.vtStrings && bytes.IndexByte([]byte("P_^X"), buf[pos+1]) >= 0:
+			emit(pos + 2)
 			sc.vtState = vtStString
-			continue
-		}
-		if sc.detectDa1 && b1 == '[' {
-			if n-pos < 3 {
-				break
+		case sc.detectDa1 && buf[pos+1] == '[':
+			if m := reDA1.FindIndex(buf[pos:]); m != nil {
+				sc.detectDa1, pos = false, pos+m[1]
+				onDA1()
+			} else if n-pos < 64 && reDA1Part.Match(buf[pos:]) {
+				goto done
+			} else {
+				emit(pos + 2)
 			}
-			if buf[pos+2] == '?' {
-				i := pos + 3
-				for i < n && i-pos < 64 && ((buf[i] >= '0' && buf[i] <= '9') || buf[i] == ';') {
-					i++
-				}
-				if i < n {
-					if buf[i] == 'c' {
-						sc.detectDa1 = false
-						pos = i + 1
-						onDA1()
-						continue
-					}
-					end := i + 1
-					if buf[i] == 0x1b {
-						end = i
-					}
-					onPt(buf[pos:end])
-					pos = end
-					continue
-				}
-				if n-pos < 64 {
-					break
-				}
-			}
-			onPt(buf[pos : pos+2])
-			pos += 2
-			continue
+		case buf[pos+1] == 0x1b:
+			emit(pos + 1)
+		default:
+			emit(pos + 2)
 		}
-		end := pos + 2
-		if b1 == 0x1b {
-			end = pos + 1
-		}
-		onPt(buf[pos:end])
-		pos = end
 	}
+done:
 	if pos >= n {
 		sc.buf = nil
 	} else if pos > 0 {
-		rem := make([]byte, n-pos)
-		copy(rem, buf[pos:n])
-		sc.buf = rem
+		sc.buf = append([]byte(nil), buf[pos:n]...)
 	}
 }
 
 func (sc *scanner) flush() []byte {
-	if bytes.HasPrefix(sc.buf, hdr) || sc.drop {
-		sc.buf, sc.drop, sc.vtState = nil, false, vtGround
-		return nil
-	}
 	out := sc.buf
-	sc.buf, sc.vtState = nil, vtGround
+	if bytes.HasPrefix(sc.buf, hdr) || sc.drop {
+		out = nil
+	}
+	sc.buf, sc.drop, sc.vtState = nil, false, vtGround
 	return out
 }
 
 func UnwrapFrame(input []byte) *Frame {
-	sc := scanner{detectDa1: false, vtStrings: true}
+	sc := scanner{vtStrings: true}
 	var open *Frame
 	var payload strings.Builder
 	done, bad := false, false
 	sc.scan(input, func(b []byte) {
-		if bad {
-			return
-		}
-		if open != nil && !done {
+		if !bad && open != nil && !done {
 			payload.Write(b)
 		} else {
 			bad = true
 		}
 	}, func(m *Message) {
-		if bad {
-			return
-		}
 		switch {
-		case m.Cmd == "begin" && open == nil && !done && m.Params["id"] != "0":
+		case !bad && m.Cmd == "begin" && open == nil && !done && m.Params["id"] != "0":
 			c, _ := strconv.Atoi(m.Params["c"])
 			r, _ := strconv.Atoi(m.Params["r"])
 			open = &Frame{ID: m.Params["id"], Cols: c, Rows: r}
-		case m.Cmd == "end" && open != nil && !done && (m.Params["id"] == "" || m.Params["id"] == open.ID):
+		case !bad && m.Cmd == "end" && open != nil && !done && (m.Params["id"] == "" || m.Params["id"] == open.ID):
 			done = true
 		default:
 			bad = true
@@ -540,50 +327,47 @@ func UnwrapFrame(input []byte) *Frame {
 }
 
 type Session struct {
-	inited       bool
-	sc           scanner
-	touchSeq     map[string]uint64
-	nextTouch    uint64
-	reconciling  bool
-	announced    map[string]bool
-	Supported    *bool
-	Capabilities *Capabilities
-	Token        string
-	Lease        string
-	Synced       bool
-	PendingGen   *uint64
-	Viewports    map[string]*Viewport
-	InputSource  string
+	sc                        scanner
+	touchSeq                  map[string]uint64
+	nextTouch                 uint64
+	announced                 map[string]bool
+	inited, reconciling       bool
+	Supported                 *bool
+	Capabilities              *Capabilities
+	Token, Lease, InputSource string
+	Synced                    bool
+	PendingGen                *uint64
+	Viewports                 map[string]*Viewport
 }
 
 func (s *Session) init() {
-	if s.inited {
-		return
+	if !s.inited {
+		s.inited, s.sc.detectDa1, s.Lease, s.InputSource = true, true, "legacy", "0"
+		s.Viewports, s.touchSeq = map[string]*Viewport{}, map[string]uint64{}
 	}
-	s.inited = true
-	s.sc.detectDa1 = true
-	if s.Lease == "" {
-		s.Lease = "legacy"
-	}
-	if s.InputSource == "" {
+}
+func (s *Session) delVP(id string) {
+	delete(s.Viewports, id)
+	delete(s.touchSeq, id)
+	if s.InputSource == id {
 		s.InputSource = "0"
 	}
-	if s.Viewports == nil {
-		s.Viewports = map[string]*Viewport{}
-	}
-	if s.touchSeq == nil {
-		s.touchSeq = map[string]uint64{}
+}
+func (s *Session) clearVPs()     { clear(s.Viewports); clear(s.touchSeq); s.InputSource = "0" }
+func (s *Session) Ok() bool      { return s.Supported != nil && *s.Supported }
+func (s *Session) Flush() []byte { s.init(); return s.sc.flush() }
+
+func (s *Session) resetSync(lease string, reconciling bool) {
+	s.Lease, s.Synced, s.PendingGen, s.reconciling, s.announced = lease, false, nil, reconciling, nil
+	if reconciling {
+		s.announced = map[string]bool{}
 	}
 }
 
-func (s *Session) Ok() bool { return s.Supported != nil && *s.Supported }
-
 func (s *Session) Probe() string {
 	s.init()
-	s.Supported, s.Capabilities, s.Token = nil, nil, ""
-	s.Lease, s.Synced, s.PendingGen, s.reconciling, s.announced = "legacy", false, nil, false, nil
-	s.InputSource = "0"
-	s.sc.detectDa1 = true
+	s.Supported, s.Capabilities, s.Token, s.InputSource, s.sc.detectDa1 = nil, nil, "", "0", true
+	s.resetSync("legacy", false)
 	return ProbeSeq
 }
 
@@ -592,21 +376,16 @@ func (s *Session) Enter(gen *uint64) string {
 	if !s.Ok() || s.Token == "" || s.Capabilities == nil {
 		return ""
 	}
-	s.Lease, s.InputSource, s.Synced = "active", "0", false
-	s.reconciling, s.announced = true, map[string]bool{}
-	s.sc.detectDa1 = false
-	if gen != nil {
-		g := *gen
-		s.PendingGen = &g
-	} else {
-		s.PendingGen = nil
-	}
+	s.resetSync("active", true)
+	s.InputSource, s.sc.detectDa1 = "0", false
 	pairs := []string{"tok=" + s.Token, "v=" + strconv.FormatUint(uint64(s.Capabilities.Version), 10)}
 	if s.Capabilities.Version == 0 {
 		pairs = append(pairs, "rev="+strconv.FormatUint(uint64(s.Capabilities.Revision), 10))
 	}
 	if gen != nil {
-		pairs = append(pairs, "gen="+strconv.FormatUint(*gen, 10))
+		g := *gen
+		s.PendingGen = &g
+		pairs = append(pairs, "gen="+strconv.FormatUint(g, 10))
 	}
 	out, _ := Encode("enter", pairs...)
 	return out
@@ -617,11 +396,9 @@ func (s *Session) Leave() string {
 	if !s.Ok() || s.Lease == "legacy" || s.Token == "" {
 		return ""
 	}
-	tok := s.Token
-	s.Lease, s.InputSource, s.Synced, s.PendingGen, s.reconciling, s.announced = "legacy", "0", false, nil, false, nil
-	clear(s.Viewports)
-	clear(s.touchSeq)
-	out, _ := Encode("leave", "tok="+tok)
+	s.resetSync("legacy", false)
+	s.clearVPs()
+	out, _ := Encode("leave", "tok="+s.Token)
 	return out
 }
 
@@ -633,26 +410,17 @@ func (s *Session) Frame(id string, payload []byte, cols, rows int) ([]byte, erro
 }
 
 func (s *Session) CanonicalViewport() *Viewport {
-	var bestVis *Viewport
+	var best *Viewport
 	var bestSeq uint64
 	for _, vp := range s.Viewports {
-		if !vp.Vis {
-			continue
-		}
-		if vp.Focus {
+		if vp.Vis && vp.Focus {
 			return vp
 		}
-		seq := s.touchSeq[vp.ID]
-		if bestVis == nil || seq > bestSeq {
-			bestSeq, bestVis = seq, vp
+		if seq := s.touchSeq[vp.ID]; vp.Vis && (best == nil || seq > bestSeq) {
+			bestSeq, best = seq, vp
 		}
 	}
-	return bestVis
-}
-
-func (s *Session) Flush() []byte {
-	s.init()
-	return s.sc.flush()
+	return best
 }
 
 func (s *Session) Feed(chunk []byte) (pt []byte, msgs []Message, da1 bool) {
@@ -676,24 +444,19 @@ func (s *Session) apply(m *Message) {
 	case "cap":
 		v, _ := strconv.ParseUint(p["v"], 10, 32)
 		rev, _ := strconv.ParseUint(p["rev"], 10, 32)
-		mf := uint64(DefaultMaxFrameBytes)
-		if p["max_frame"] != "" {
-			mf, _ = strconv.ParseUint(p["max_frame"], 10, 32)
+		mf, err := strconv.ParseUint(p["max_frame"], 10, 32)
+		if err != nil {
+			mf = DefaultMaxFrameBytes
 		}
 		var ft []string
 		if p["feat"] != "" {
 			ft = strings.Split(p["feat"], ",")
 		}
-		s.Capabilities = &Capabilities{
-			Version: uint32(v), Revision: uint32(rev), Token: p["tok"],
-			MaxFrameBytes: uint32(mf), Features: ft,
-		}
+		s.Capabilities = &Capabilities{uint32(v), uint32(rev), p["tok"], uint32(mf), ft}
 		ok := v == 0 && rev == 2
-		s.Supported = &ok
+		s.Supported, s.Token = &ok, ""
 		if ok {
 			s.Token = p["tok"]
-		} else {
-			s.Token = ""
 		}
 	case "vp":
 		id := p["id"]
@@ -701,10 +464,8 @@ func (s *Session) apply(m *Message) {
 		if !existed && (p["c"] == "" || p["r"] == "") {
 			return
 		}
-		prevVis := true
-		if existed {
-			prevVis = vp.Vis
-		} else {
+		prevVis := !existed || vp.Vis
+		if !existed {
 			vp = &Viewport{ID: id, Vis: true}
 			s.Viewports[id] = vp
 		}
@@ -712,17 +473,17 @@ func (s *Session) apply(m *Message) {
 			vp.Cols, _ = strconv.Atoi(p["c"])
 			vp.Rows, _ = strconv.Atoi(p["r"])
 		}
-		if px, ok := p["px"]; ok {
-			vp.Px = px
+		if v, ok := p["px"]; ok {
+			vp.Px = v
 		}
-		if vis, ok := p["vis"]; ok {
-			vp.Vis = vis == "1"
+		if v, ok := p["theme"]; ok {
+			vp.Theme = v
 		}
-		if th, ok := p["theme"]; ok {
-			vp.Theme = th
+		if v, ok := p["vis"]; ok {
+			vp.Vis = v == "1"
 		}
-		if img, ok := p["img"]; ok {
-			vp.Img = img == "1"
+		if v, ok := p["img"]; ok {
+			vp.Img = v == "1"
 		}
 		if f, ok := p["focus"]; ok {
 			if f == "1" {
@@ -742,37 +503,23 @@ func (s *Session) apply(m *Message) {
 		}
 	case "rm":
 		if id, ok := p["id"]; ok {
-			delete(s.Viewports, id)
-			delete(s.touchSeq, id)
-			if s.InputSource == id {
-				s.InputSource = "0"
-			}
+			s.delVP(id)
 		} else {
-			clear(s.Viewports)
-			clear(s.touchSeq)
-			s.InputSource = "0"
+			s.clearVPs()
 		}
 	case "sync":
 		if s.reconciling {
-			var gen *uint64
-			if gs, ok := p["gen"]; ok {
-				g, _ := strconv.ParseUint(gs, 10, 64)
-				gen = &g
-			}
-			if s.PendingGen != nil && (gen == nil || *gen != *s.PendingGen) {
+			g, err := strconv.ParseUint(p["gen"], 10, 64)
+			if s.PendingGen != nil && (err != nil || g != *s.PendingGen) {
 				clear(s.announced)
 				return
 			}
 			for id := range s.Viewports {
 				if !s.announced[id] {
-					delete(s.Viewports, id)
-					delete(s.touchSeq, id)
-					if s.InputSource == id {
-						s.InputSource = "0"
-					}
+					s.delVP(id)
 				}
 			}
-			s.reconciling, s.PendingGen, s.announced = false, nil, nil
+			s.resetSync(s.Lease, false)
 		}
 		s.Synced = true
 	case "in":
