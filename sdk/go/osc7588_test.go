@@ -85,6 +85,12 @@ type vectors struct {
 		CapAfterDa1SameChunk      string `json:"capAfterDa1SameChunk"`
 		UnsolicitedCapWhileActive string `json:"unsolicitedCapWhileActive"`
 	} `json:"capSecurity"`
+	ProbeInterleavedSplit struct {
+		Input               string `json:"input"`
+		ExpectedSupported   bool   `json:"expectedSupported"`
+		ExpectedToken       string `json:"expectedToken"`
+		ExpectedPassthrough string `json:"expectedPassthrough"`
+	} `json:"probeInterleavedSplit"`
 	ChunkedStream struct {
 		Stream              string `json:"stream"`
 		ExpectedPassthrough string `json:"expectedPassthrough"`
@@ -134,6 +140,33 @@ func TestConformance(t *testing.T) {
 		_, _, da1 := s.Feed([]byte(v.ProbeSupported.Input))
 		if !da1 || s.Ok() != v.ProbeSupported.ExpectedSupported {
 			t.Fatalf("da1=%v ok=%v", da1, s.Ok())
+		}
+		// Interleaved user input between cap and DA1 across every split boundary + 1-byte streaming
+		iv := v.ProbeInterleavedSplit
+		raw := []byte(iv.Input)
+		for cut := 1; cut < len(raw); cut++ {
+			var sc Session
+			sc.Probe()
+			p1, _, d1 := sc.Feed(raw[:cut])
+			p2, _, d2 := sc.Feed(raw[cut:])
+			gotPT := string(append(p1, p2...))
+			if !(d1 || d2) || sc.Ok() != iv.ExpectedSupported || sc.Token != iv.ExpectedToken || gotPT != iv.ExpectedPassthrough {
+				t.Fatalf("cut=%d: da1=%v ok=%v tok=%q pt=%q want %q", cut, d1 || d2, sc.Ok(), sc.Token, gotPT, iv.ExpectedPassthrough)
+			}
+		}
+		var s1 Session
+		s1.Probe()
+		var pt1 []byte
+		da1Seen := false
+		for i := range raw {
+			p, _, d := s1.Feed(raw[i : i+1])
+			if d {
+				da1Seen = true
+			}
+			pt1 = append(pt1, p...)
+		}
+		if !da1Seen || s1.Ok() != iv.ExpectedSupported || s1.Token != iv.ExpectedToken || string(pt1) != iv.ExpectedPassthrough {
+			t.Fatalf("1-byte: da1=%v ok=%v tok=%q pt=%q want %q", da1Seen, s1.Ok(), s1.Token, string(pt1), iv.ExpectedPassthrough)
 		}
 		want := v.ProbeSupported.ExpectedCapabilities
 		if len(want.Features) == 0 {

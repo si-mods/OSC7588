@@ -138,6 +138,38 @@ fn conformance_probe_and_fallback() {
     s_late.probe();
     let r_late = s_late.feed(cs.idx("capAfterDa1SameChunk").as_str().as_bytes());
     assert!(r_late.da1);
+
+    // Interleaved user input between cap and DA1 across every split boundary + 1-byte streaming
+    let iv = v.idx("probeInterleavedSplit");
+    let raw = iv.idx("input").as_str().as_bytes();
+    let want_sup = iv.idx("expectedSupported").as_bool();
+    let want_tok = iv.idx("expectedToken").as_str();
+    let want_pt = iv.idx("expectedPassthrough").as_str().as_bytes();
+    for cut in 1..raw.len() {
+        let mut sc = Session::new();
+        sc.probe();
+        let r1 = sc.feed(&raw[..cut]);
+        let r2 = sc.feed(&raw[cut..]);
+        assert!(r1.da1 || r2.da1, "da1 cut={cut}");
+        assert_eq!(sc.is_supported(), want_sup, "supported cut={cut}");
+        assert_eq!(sc.token.as_deref(), Some(want_tok), "token cut={cut}");
+        let mut pt = r1.passthrough;
+        pt.extend_from_slice(&r2.passthrough);
+        assert_eq!(pt, want_pt, "passthrough cut={cut}");
+    }
+    let mut s1 = Session::new();
+    s1.probe();
+    let mut da1_seen = false;
+    let mut pt1 = Vec::new();
+    for b in raw {
+        let r = s1.feed(&[*b]);
+        da1_seen |= r.da1;
+        pt1.extend_from_slice(&r.passthrough);
+    }
+    assert!(da1_seen);
+    assert_eq!(s1.is_supported(), want_sup);
+    assert_eq!(s1.token.as_deref(), Some(want_tok));
+    assert_eq!(pt1, want_pt);
     assert_eq!(s_late.supported, Some(false));
     assert!(s_late.token.is_none());
     assert!(s_late.capabilities.is_none());
