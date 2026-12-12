@@ -43,6 +43,38 @@ test("probe sequence, supported cap + DA1, and post-probe DA1 passthrough", () =
   assert.equal(sLate.capabilities, null);
 });
 
+test("interleaved input between cap and DA1 across every split boundary and 1-byte streaming", () => {
+  const iv = vectors.probeInterleavedSplit;
+  const raw = new TextEncoder().encode(iv.input);
+
+  // Every 2-part split boundary (splits ESC \, cap body, interleaved input, and DA1)
+  for (let cut = 1; cut < raw.length; cut++) {
+    const s = new Session();
+    s.probe();
+    const r1 = s.feed(raw.subarray(0, cut));
+    const r2 = s.feed(raw.subarray(cut));
+    assert.equal(r1.da1 || r2.da1, true, `da1 cut=${cut}`);
+    assert.equal(s.supported, iv.expectedSupported, `supported cut=${cut}`);
+    assert.equal(s.token, iv.expectedToken, `token cut=${cut}`);
+    assert.equal(r1.passthroughText + r2.passthroughText, iv.expectedPassthrough, `pt cut=${cut}`);
+  }
+
+  // 1-byte-at-a-time streaming
+  const s1 = new Session();
+  s1.probe();
+  let da1Seen = false;
+  let pt = "";
+  for (let i = 0; i < raw.length; i++) {
+    const r = s1.feed(raw.subarray(i, i + 1));
+    if (r.da1) da1Seen = true;
+    pt += r.passthroughText;
+  }
+  assert.equal(da1Seen, true);
+  assert.equal(s1.supported, iv.expectedSupported);
+  assert.equal(s1.token, iv.expectedToken);
+  assert.equal(pt, iv.expectedPassthrough);
+});
+
 test("legacy unsupported terminal falls back with zero OSC 7588 bytes", () => {
   const s = new Session();
   s.probe();

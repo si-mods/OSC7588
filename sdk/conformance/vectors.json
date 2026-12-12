@@ -166,6 +166,12 @@
     "capAfterDa1SameChunk": "\u001b[?62;22c\u001b]7588;cap;v=0:rev=2:tok=spoof9999\u001b\\",
     "unsolicitedCapWhileActive": "\u001b]7588;cap;v=0:rev=2:tok=spoof9999\u001b\\"
   },
+  "probeInterleavedSplit": {
+    "input": "pre\u001b]7588;cap;v=0:rev=2:tok=9fA2kL7mQp3x:max_frame=4194304\u001b\\mid\u001b[Akey\u001b[?62;22cpost",
+    "expectedSupported": true,
+    "expectedToken": "9fA2kL7mQp3x",
+    "expectedPassthrough": "premid\u001b[Akeypost"
+  },
   "chunkedStream": {
     "stream": "ÜÝa\u001b[A\u001b]7588;in;id=p4q8n1\u001b\\\u001b[<64;20;12M\u001b]7588;vp;id=p4q8n1:redraw=1\u0007hello",
     "expectedPassthrough": "ÜÝa\u001b[A\u001b[<64;20;12Mhello",
